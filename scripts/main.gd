@@ -1,6 +1,10 @@
 extends Node3D
-## Walkable base scene. Nothing but the environment, the player, and enough
-## lighting to see. The simulation systems exist but are not wired in yet.
+## Entry script for the standalone CPR exercise.
+##
+## The exercise starts with the casualty already unresponsive on the floor and
+## clear of any hazard: this lays him out, shows the opening brief, and - once
+## the trainee begins - hands the scene to the CPR spine with the camera
+## already on the casualty.
 
 ## Spawned rather than authored into main.tscn: the room is rebuilt on every
 ## .blend reimport and the editor has dropped properties out of that file
@@ -11,21 +15,18 @@ const MeshProbeScript := preload("res://scripts/debug/mesh_probe.gd")
 const FreeCameraScript := preload("res://scripts/debug/free_camera.gd")
 const DebriefScreenScript := preload("res://scripts/ui/debrief_screen.gd")
 const ChoiceCardScript := preload("res://scripts/ui/choice_card_3d.gd")
-const ReviewPanelScript := preload("res://scripts/ui/review_panel_3d.gd")
-const ExtractionPointersScript := preload("res://scripts/ui/extraction_pointers.gd")
 const HelpGuideScript := preload("res://scripts/ui/help_guide.gd")
-const ControlsTutorialScript := preload("res://scripts/ui/controls_tutorial.gd")
 const EdgeIndicatorsScript := preload("res://scripts/ui/edge_indicators.gd")
 const CasualtyPillScript := preload("res://scripts/ui/casualty_pill.gd")
+const CprBriefScript := preload("res://scripts/ui/cpr_brief.gd")
 
-## CPR phase integration — CPR_CONTRACT.md section 9's seams, none of which
-## belong to any CPR agent's file set. CprStation itself is frozen territory
-## (Agent E) and is not wired into main.tscn, so this is the "entry script"
-## every CPR brief points at instancing it once. See CPR_AGENTS.md, Agent I.
+## CPR phase integration: the seams the CPR spine needs from its host. The
+## station is instanced once here; entering the phase is deferred to the moment
+## the trainee dismisses the brief (see _on_phase_changed).
 var _cpr_station: CprStation = null
 
-## The clothed worker, as the .blend names it - the body the trainee watches
-## collapse and then drags clear. `Casualty_CPR_Posed` is the other one.
+## The clothed casualty, as the .blend names it. `Casualty_CPR_Posed` is the
+## shirt-open overlay.
 const WORKER_MESH := "Boots1_002"
 
 
@@ -39,14 +40,49 @@ func _ready() -> void:
 	_spawn_free_camera()
 	_spawn_debrief_screen()
 	_spawn_help_card()
-	_spawn_review_panel()
 	_spawn_cpr_station()
-	_spawn_extraction_pointers()
 	_spawn_edge_indicators()
 	_spawn_casualty_pill()
 	_spawn_help_guide()
-	_spawn_controls_tutorial()
 	_repair_casualty_mesh()
+	_lay_out_casualty.call_deferred()
+	_spawn_cpr_brief()
+
+
+## Puts the casualty on the floor before the brief is dismissed. Deferred so the
+## imported room has finished settling; the brief covers the screen meanwhile.
+func _lay_out_casualty() -> void:
+	# Two frames: the room's subtree and the CasualtyRig's own deferred build
+	# have both run by then.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var casualty := get_tree().get_first_node_in_group(&"casualty") as Casualty
+	if casualty == null:
+		push_error("Main: no Casualty in the scene; nothing to treat.")
+		return
+	casualty.lay_out_for_cpr()
+
+	# Another two frames so the CPR rig's anchors have followed the body, then
+	# put the camera on the head anchor BEFORE the brief is revealed: the shot
+	# behind the card is the anchored one, and nothing flies in on Begin.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var menu := get_node_or_null("CasualtyActions")
+	if menu != null and menu.has_method("preview_camera"):
+		menu.preview_camera(casualty)
+	var brief := get_node_or_null("CprBrief")
+	if brief != null and brief.has_method("reveal"):
+		brief.reveal()
+
+
+func _spawn_cpr_brief() -> void:
+	if has_node("CprBrief"):
+		return
+	var brief := CanvasLayer.new()
+	brief.name = "CprBrief"
+	brief.set_script(CprBriefScript)
+	add_child(brief)
+	brief.owner = null
 
 
 ## The casualty carries mesh defects that only show in the engine: coincident
@@ -166,14 +202,23 @@ func _on_help_card_trigger(step_id: StringName, _elapsed: float) -> void:
 ## including its 10 s limit, so the right answer here just points at the radio
 ## and the wrong one is recorded against the step it actually harms.
 func _on_help_choice(index: int, _label: String) -> void:
-	_set_choice_hold(false)
 	if index == 0:
+		# Choosing "call for help" does not place the call - the radio does.
+		# Take every pill off the casualty and let the help guide point at the
+		# bench, until send_for_help completes. The call hold goes up before the
+		# choice hold comes down so the pills never flash back in between.
+		var menu := get_node_or_null("CasualtyActions")
+		if menu != null and menu.has_method("begin_call_hold"):
+			menu.begin_call_hold()
+		_set_choice_hold(false)
 		Events.center_message_requested.emit(
-			"The two-way radio is on the bench.", Tokens.ATTENTION, 3.0)
-	else:
-		Assessment.record_violation(&"send_for_help", "CPR started before help was called")
-		Events.log_action(&"primary_survey", "Chose to perform CPR first", &"warning",
-			"The call for help goes out first - one rescuer cannot run the resuscitation alone.")
+			"Walk to the bench and use the two-way radio.",
+			Tokens.ATTENTION, 4.0)
+		return
+	_set_choice_hold(false)
+	Assessment.record_violation(&"send_for_help", "CPR started before help was called")
+	Events.log_action(&"primary_survey", "Chose to perform CPR first", &"warning",
+		"The call for help goes out first - one rescuer cannot run the resuscitation alone.")
 
 
 ## The casualty pill menu stands down while the card owns the screen, so there
@@ -184,27 +229,8 @@ func _set_choice_hold(on: bool) -> void:
 		menu.set_choice_hold(on)
 
 
-## The success half of the ending. FailScreen is authored into main.tscn, but
-## that file is frozen, so the debrief is spawned here alongside the other
-## code-added screens. It must exist before CprStation, because it listens
-## for `cpr_completed`.
-## The review-and-confirm card, spawned once and shared by the kit check and
-## the hazard assessment - the two callers are never up at the same time (the
-## kit check is preamble, the hazards are in-exercise) and the panel is keyed
-## on the caller's own context tag, so one is enough.
-##
-## Spawned here rather than by either caller for exactly that reason: whichever
-## of them built it would own it, and the other would be reaching across the
-## tree for a node it does not own. Parented to Main rather than to
-## get_tree().current_scene, which under a headless tool scene is the *tool* -
-## a panel parented there outlives every reboot and keeps answering the bus.
-func _spawn_review_panel() -> void:
-	var panel: CanvasLayer = ReviewPanelScript.new()
-	panel.name = "ReviewPanel"
-	panel.owner = null
-	add_child(panel)
-
-
+## The success half of the ending. Spawned here, ahead of CprStation, because
+## it listens for `cpr_completed`.
 func _spawn_debrief_screen() -> void:
 	if has_node("DebriefScreen"):
 		return
@@ -245,23 +271,6 @@ func _spawn_free_camera() -> void:
 	add_child(cam)
 
 
-## The extraction beat's two signposts - the casualty and the breaker. Spawned
-## here rather than placed in main.tscn for the same reason everything else on
-## this list is: the scene is frozen, and a node added in code with owner left
-## null is never serialised into it (ARCHITECTURE.md §1).
-##
-## It owns nothing but its own pills; the phase gate those pills describe lives
-## in Casualty._try_leave_extraction().
-func _spawn_extraction_pointers() -> void:
-	if has_node("ExtractionPointers"):
-		return
-	var pills := Node.new()
-	pills.name = "ExtractionPointers"
-	pills.set_script(ExtractionPointersScript)
-	add_child(pills)
-	pills.owner = null
-
-
 ## Screen-edge arrows to the yellow beacons and the live pills when they are
 ## out of view. See edge_indicators.gd.
 func _spawn_edge_indicators() -> void:
@@ -298,18 +307,6 @@ func _spawn_help_guide() -> void:
 	guide.owner = null
 
 
-## "How to play": one card per interaction, run once after the opening brief.
-## See controls_tutorial.gd.
-func _spawn_controls_tutorial() -> void:
-	if has_node("ControlsTutorial"):
-		return
-	var tutorial := CanvasLayer.new()
-	tutorial.name = "ControlsTutorial"
-	tutorial.set_script(ControlsTutorialScript)
-	add_child(tutorial)
-	tutorial.owner = null
-
-
 ## Seam 1 (CPR_CONTRACT.md section 9): instance CprStation once. Entering the
 ## phase itself is deferred to Events.phase_changed reaching PRIMARY_SURVEY
 ## (see _on_phase_changed) rather than happening here — the station has to
@@ -326,42 +323,29 @@ func _spawn_cpr_station() -> void:
 	Events.cpr_completed.connect(_on_cpr_completed)
 
 
-## Seam 1's other half: whatever precedes SimState.Phase.RESUSCITATION must
-## start the CPR spine, because Casualty.start_compressions() — the only code
-## that reaches RESUSCITATION today — fires after compressions have already
-## begun, far too late for EXPOSE_CHEST and BREATHING_CHECK to run.
-## PRIMARY_SURVEY is the phase the casualty enters the instant the drag
-## finishes (Casualty.drag_to_safety()), which is the earliest point the CPR
-## camera/interact bridge could possibly be needed. enter_cpr_phase() is
-## idempotent, so a re-entrant phase_changed can't restart the spine.
+## Seam 1's other half: the brief's Begin button moves the phase to
+## PRIMARY_SURVEY, which is what starts the CPR spine. enter_cpr_phase() is
+## idempotent, so a re-entrant phase_changed cannot restart it.
+##
+## The trainee then starts already at the casualty: the treatment menu is
+## opened for them, which takes the CPR camera onto the head anchor with the
+## body pointers up - exactly what clicking the casualty would have done.
 func _on_phase_changed(_previous: int, current: int) -> void:
-	if current == SimState.Phase.PRIMARY_SURVEY and _cpr_station != null:
-		_cpr_station.enter_cpr_phase()
-	if current > SimState.Phase.SCENE_SAFETY:
-		_close_torch_window()
+	if current != SimState.Phase.PRIMARY_SURVEY or _cpr_station == null:
+		return
+	_cpr_station.enter_cpr_phase()
+	_open_treatment_view()
 
 
-## `torch_taken` gates nothing and can be skipped; what it must not do is sit
-## at the head of the checklist for the rest of the run when it is.
-##
-## Assessment.next_step() returns the first *unresolved* available step in list
-## order, and both the objective pill and the checklist card read it. An
-## optional step with no prerequisites and nothing to close it therefore
-## becomes the answer to "what should I be doing" permanently the moment it is
-## skipped, hiding every real objective behind it - which is exactly the fault
-## docs/PLAYTEST_2026-09-04_pass2.md section 3 records "Perform the CPR set"
-## causing for the whole second half of a run.
-##
-## Leaving SCENE_SAFETY is the honest moment to close it: the client's own
-## words put the torch with the gloves, "before the work commences", and by
-## BREAK_CONTACT the work has commenced. Failing it costs its 4 marks and puts
-## it in the debrief, which is all it was ever meant to cost.
-func _close_torch_window() -> void:
-	if Assessment.steps.has(&"torch_taken") and not Assessment.is_resolved(&"torch_taken"):
-		Assessment.fail(&"torch_taken",
-			"The torch was never taken. It is a precaution to sort out before the "
-			+ "work starts, alongside the gloves - once the incident is running "
-			+ "there is no going back to the bench for it.")
+func _open_treatment_view() -> void:
+	# The camera is already on the anchor (see _lay_out_casualty); this adds the
+	# body pointers. open_instant() falls back to a cut if the preview never ran.
+	var casualty := get_tree().get_first_node_in_group(&"casualty") as Casualty
+	var menu := get_node_or_null("CasualtyActions")
+	if casualty != null and menu != null and menu.has_method("open_instant"):
+		menu.open_instant(casualty)
+	elif casualty != null:
+		Events.casualty_actions_requested.emit(casualty)
 
 
 ## Seam 2, halved — and re-pointed. This is the backstop that guarantees the CPR

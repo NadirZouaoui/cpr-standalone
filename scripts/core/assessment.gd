@@ -1,11 +1,11 @@
 extends Node
-## Owns the LVR + CPR checklist, grades it, and keeps the debrief transcript.
+## Owns the CPR checklist, grades it, and keeps the debrief transcript.
 ##
 ## Replaces the substation project's four hard-coded boolean categories.
 ## Everything here is driven by the ProcedureList resource - this script
 ## contains no knowledge of any specific step.
 
-const PROCEDURE_PATH := "res://resources/procedures/lvr_cpr_procedure.tres"
+const PROCEDURE_PATH := "res://resources/procedures/cpr_procedure.tres"
 
 var procedure: ProcedureList
 
@@ -19,8 +19,8 @@ var completed: Dictionary = {}
 
 ## id -> { "at": float, "reason": String }
 ##
-## Steps the trainee got wrong outright and will not get another go at - the
-## kit check after its last attempt is the first of these. Kept apart from
+## Steps the trainee got wrong outright and will not get another go at - a
+## skipped assessment, once compressions have started, is the usual one. Kept apart from
 ## `completed` rather than flagged inside it so that a failed step counts as
 ## a *missing* prerequisite for anything downstream, which is the honest
 ## reading: the thing was never done.
@@ -32,7 +32,7 @@ var violations: Array = []
 ## Array of { "category", "message", "status", "detail", "at" }
 var transcript: Array = []
 
-## Set when the rescuer does something that would have made them casualty two.
+## Set when the rescuer does something that ends the run outright.
 var fatal: bool = false
 var fatal_reason: String = ""
 
@@ -329,8 +329,9 @@ func score_percent() -> int:
 	return int(round(100.0 * raw_score() / maximum))
 
 
-## Any critical step skipped or performed out of order fails the exercise
-## outright, as does a fatal violation, regardless of the point total.
+## Any critical step skipped, performed out of order or - for a step with a
+## quality floor - done badly fails the exercise outright, as does a fatal
+## violation, regardless of the point total.
 func failed_critical() -> Array[StringName]:
 	var out: Array[StringName] = []
 	for id in order:
@@ -338,6 +339,8 @@ func failed_critical() -> Array[StringName]:
 		if not step.critical:
 			continue
 		if failures.has(id) or not completed.has(id) or completed[id]["out_of_order"]:
+			out.append(id)
+		elif step.quality_floor > 0.0 and float(completed[id]["quality"]) < step.quality_floor:
 			out.append(id)
 	return out
 

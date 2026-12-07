@@ -147,6 +147,14 @@ func move_to(anchor: Marker3D, duration: float = -1.0) -> void:
 	if _tween != null and _tween.is_valid():
 		_tween.kill()
 
+	# A duration of exactly zero is a cut, not a tween: land on the anchor this
+	# frame. Used for the opening shot, where flying in from wherever the player
+	# happened to be standing reads as a glitch.
+	if duration == 0.0:
+		_apply_tween_step(1.0, camera.global_transform, anchor)
+		_on_move_finished(anchor)
+		return
+
 	var from_xform := camera.global_transform
 	_tween = create_tween()
 	_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)

@@ -40,7 +40,6 @@ extends CharacterBody3D
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
 @onready var interaction_ray: InteractionRay = $Head/Camera3D/InteractionRay
-@onready var hand_slot: HandSlot = $Head/Camera3D/HandSlot
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D
 
 ## Blocks input and movement. Set while a UI is open or a scripted
@@ -145,12 +144,6 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed(&"interact") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		interaction_ray.activate(global_position)
-
-	# Putting a tool down is always allowed - a trainee who picked up the
-	# wrong thing should not have to walk it back to a bench to swap.
-	if event.is_action_pressed(&"drop") and not hand_slot.is_empty():
-		hand_slot.release()
-		get_viewport().set_input_as_handled()
 
 
 # =============================================================================

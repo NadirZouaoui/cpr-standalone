@@ -1,5 +1,5 @@
 extends CanvasLayer
-## In-world HUD: reticle, interaction prompt, checklist, contact clock.
+## In-world HUD: reticle, interaction prompt, checklist.
 ##
 ## Built in code rather than as a .tscn so the layout stays reviewable in
 ## diff form. Everything it displays arrives through Events - the HUD never
@@ -20,18 +20,13 @@ const MESSAGE_MAX_LUMINANCE := 0.42
 var _reticle: Panel
 var _prompt_chip: PanelContainer
 var _prompt: Label
-var _contact_chip: PanelContainer
 var _checklist_panel: PanelContainer
 var _checklist_items: VBoxContainer
 var _center_message: Label
 ## The glass pill the message sits on. The fade is driven on this, not on the
 ## label, so the chip fades with its text.
 var _message_pill: PanelContainer
-var _contact_clock: Label
 var _phase_label: Label
-var _held_chip: PanelContainer
-var _held_label: Label
-var _kit_label: Label
 var _step_pill: PanelContainer
 ## What _refresh_step_pill() decided the pill should say, before the body
 ## pointers get their veto. See _sync_step_pill().
@@ -40,7 +35,7 @@ var _step_label: Label
 
 ## Everything the HUD draws hangs off this, so a blocking UI can take the
 ## whole thing down in one line. Without that, the reticle floats over the
-## kit check and the debrief like a bug.
+## opening brief and the debrief like a bug.
 var _root: Control
 
 var _message_tween: Tween
@@ -69,41 +64,25 @@ func _ready() -> void:
 	Events.cpr_state_changed.connect(func(_f, _t): _refresh_step_pill())
 	Events.cpr_state_changed.connect(func(_f, _t): _refresh_checklist())
 	Events.phase_changed.connect(_on_phase_changed)
-	Events.kit_stage_changed.connect(_on_kit_stage_changed)
 	Events.focus_changed.connect(_on_focus_changed)
 	Events.ui_opened.connect(func(_n): _sync_visibility())
 	Events.ui_closed.connect(func(_n): _sync_visibility())
 	_sync_visibility()
 
-	# The player is a sibling built at the same time, so its hand does not
-	# exist yet on the first frame.
-	_connect_hand.call_deferred()
 
 
-func _connect_hand() -> void:
-	var slot := get_tree().get_first_node_in_group(HandSlot.GROUP) as HandSlot
-	if slot == null:
-		return
-	slot.held_changed.connect(_on_held_changed)
-	_on_held_changed(slot.held_item_id)
-
-
-## The tutorial runs with the checklist off the screen: it is a practice round,
-## and a list of steps it is not asking for is noise. Everything the tutorial
-## itself uses - the dot, the prompt, the held item, the feedback pill - stays.
-## Faded rather than hidden so it cannot fight the [Tab] toggle's own state.
-func set_minimal(on: bool) -> void:
-	if _checklist_panel != null:
-		_checklist_panel.modulate.a = 0.0 if on else 1.0
+var _call_was_pending: bool = false
 
 
 func _process(_delta: float) -> void:
+	# The call-pending state is owned by the casualty menu and changes without
+	# any signal this HUD already listens to, so notice it here and redraw once.
+	var pending := _call_pending()
+	if pending != _call_was_pending:
+		_call_was_pending = pending
+		_refresh_step_pill()
+		_refresh_checklist()
 	_sync_step_pill()
-	if SimState.phase == SimState.Phase.BREAK_CONTACT:
-		_contact_chip.visible = true
-		_contact_clock.text = "IN CONTACT  %.1fs" % SimState.contact_seconds
-	else:
-		_contact_chip.visible = false
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -156,29 +135,6 @@ func _build() -> void:
 	_prompt_chip.add_child(_prompt)
 	_prompt_chip.visible = false
 
-	# --- Contact clock ----------------------------------------------------
-	_contact_chip = PanelContainer.new()
-	_contact_chip.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_contact_chip.offset_left = 0
-	_contact_chip.offset_right = 0
-	_contact_chip.offset_top = 28
-	_contact_chip.offset_bottom = 28
-	_contact_chip.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_contact_chip.grow_vertical = Control.GROW_DIRECTION_END
-	_contact_chip.add_theme_stylebox_override("panel", Tokens.glass_chip())
-	_contact_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_contact_chip)
-
-	_contact_clock = Label.new()
-	# The only chip that keeps a fixed width: the seconds tick every frame,
-	# and a chip that resizes on each digit reads as a glitch.
-	_contact_clock.custom_minimum_size = Vector2(200, 0)
-	_contact_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_contact_clock.add_theme_font_size_override("font_size", Tokens.FONT_LG)
-	_contact_clock.add_theme_color_override("font_color", Tokens.DANGER)
-	_contact_chip.add_child(_contact_clock)
-	_contact_chip.visible = false
-
 	# --- Checklist --------------------------------------------------------
 	_checklist_panel = PanelContainer.new()
 	_checklist_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -201,16 +157,6 @@ func _build() -> void:
 	_checklist_items = VBoxContainer.new()
 	_checklist_items.add_theme_constant_override("separation", 4)
 	column.add_child(_checklist_items)
-
-	# Standing task for the preamble. A reminder, not a counter: any number
-	# on screen here would tell the trainee which bench objects are kit by
-	# watching whether it moved.
-	_kit_label = Label.new()
-	_kit_label.add_theme_font_size_override("font_size", Tokens.FONT_SM)
-	_kit_label.add_theme_color_override("font_color", Tokens.WARNING)
-	_kit_label.text = "Select the LVR kit items"
-	_kit_label.visible = SimState.is_preamble()
-	column.add_child(_kit_label)
 
 	var hint := Label.new()
 	hint.add_theme_font_size_override("font_size", Tokens.FONT_SM)
@@ -274,23 +220,6 @@ func _build() -> void:
 	# --- Held item --------------------------------------------------------
 	# Grows leftwards and upwards out of the bottom-right corner, so the
 	# chip is as wide as the item name and no wider.
-	_held_chip = PanelContainer.new()
-	_held_chip.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_held_chip.offset_right = -24
-	_held_chip.offset_bottom = -24
-	_held_chip.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_held_chip.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_held_chip.add_theme_stylebox_override("panel", Tokens.glass_chip())
-	_held_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_held_chip)
-
-	_held_label = Label.new()
-	_held_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_held_label.add_theme_font_size_override("font_size", Tokens.FONT_MD)
-	_held_label.add_theme_color_override("font_color", Tokens.INK)
-	_held_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_held_chip.add_child(_held_label)
-	_held_chip.visible = false
 
 
 func _set_reticle_colour(c: Color) -> void:
@@ -395,7 +324,7 @@ func _refresh_checklist() -> void:
 # =============================================================================
 # Signal handlers
 # =============================================================================
-## The kit check, the casualty menu and the fail screen all draw their own
+## The opening brief, the casualty menu and the fail screen all draw their own
 ## full-screen surface. The HUD gets out of the way rather than competing.
 func _sync_visibility() -> void:
 	if _root != null:
@@ -413,39 +342,20 @@ func _on_focus_changed(interactable: Node) -> void:
 	_set_reticle_colour(Tokens.ATTENTION if interactable != null else Color(1, 1, 1, 0.55))
 
 
-## Reads the id rather than a display name: the hand is a presentation node
-## and does not carry one. Underscores out, title case in.
-func _on_held_changed(item_id: StringName) -> void:
-	if item_id == &"":
-		_held_chip.visible = false
-		return
-	_held_chip.visible = true
-	_held_label.text = "%s   [G] put back" % String(item_id).replace("_", " ").capitalize()
-
-
 func _on_phase_changed(_previous: int, _current: int) -> void:
 	_phase_label.text = SimState.phase_name().to_upper()
-	_kit_label.visible = SimState.is_preamble()
 	_refresh_step_pill()
 	_refresh_checklist()
 
 
-## The standing bottom-centre pill names whatever step is current - "Identify
-## the electrical hazard", "Send for help", and so on down the procedure. It
-## stays down during the preamble (the kit check brief speaks for itself) and
-## goes away once every step is resolved.
+## The standing bottom-centre pill names whatever step is current - "Check for
+## a response", "Send for help", and so on down the procedure. It stays down
+## during the preamble (the opening brief speaks for itself) and goes away once
+## every step is resolved.
 ##
 ## Gotcha-aware: a suppressed step is graded but never named, and a step with
-## `display_as` speaks with another step's title. `crook_retrieved` is the
-## worked example - from the moment the worker goes down the pill says "Break
-## contact with the live hazard" and never mentions fetching the crook.
-##
-## `ppe_donned` used to carry the same `display_as`, from when it sat inside
-## that window. It was moved to the front of the procedure (gloves on before
-## work commences) and the redirect came with it, so the very first pill of the
-## run - straight out of the kit check, with the worker still safely at the
-## panel - was a flashing red "Break contact with the live hazard". Redirect a
-## step only while it is genuinely inside the beat it points at.
+## `display_as` speaks with another step's title. No step in the current
+## procedure uses `display_as`; the mechanism is kept for authoring.
 func _refresh_step_pill() -> void:
 	if _step_pill == null:
 		return
@@ -481,6 +391,14 @@ func _refresh_step_pill() -> void:
 	_sync_step_pill()
 
 
+## True between answering "call for help" on the choice card and placing the call
+## on the radio (casualty_action_menu.gd owns the flag).
+func _call_pending() -> bool:
+	var menu: Node = get_parent().get_node_or_null(^"CasualtyActions") if get_parent() != null else null
+	return menu != null and menu.get("call_hold") == true
+
+
+const CALL_TITLE := "Call for help"
 const TREAT_TITLE := "Treat the casualty"
 const CPR_TITLE := "Perform CPR"
 
@@ -497,6 +415,10 @@ const CPR_TITLE := "Perform CPR"
 ## "" at HANDOVER and after: the closing beat asks nothing, and the pill stays
 ## down there as it always has.
 func _lumped_title() -> String:
+	# "Call for help" was answered but the radio has not been used yet: the one
+	# outstanding job, named on both the pill and the checklist.
+	if _call_pending():
+		return CALL_TITLE
 	var phase := int(SimState.phase)
 	if phase < int(SimState.Phase.PRIMARY_SURVEY) or phase >= int(SimState.Phase.DEBRIEF):
 		return ""
@@ -552,17 +474,6 @@ func _body_pointer_live() -> bool:
 ## not arrived - it stops on the last step that is allowed to speak. The
 ## redirect says "the beat you are in is really about this"; if that beat has
 ## not started, the sentence is false whatever the checklist order says.
-##
-## This is the second time the same wrong sentence has reached the screen. The
-## first was `ppe_donned` carrying a leftover `display_as` (see
-## _refresh_step_pill), fixed by removing the redirect and guarded since by
-## check_procedure_order''s category invariant - a redirect must point inside
-## its own beat. `crook_retrieved` -> `contact_broken` satisfies that invariant
-## honestly: both ARE the break-contact beat. What it could not catch is that
-## the trainee can fetch the crook while the worker is still upright at the
-## panel, and from that moment the pill flashed danger-red "Break contact with
-## the live hazard" over a scene where nobody was in contact with anything.
-## Category answers "which beat"; only the phase answers "has it started".
 func _display_step(id: StringName) -> ProcedureStep:
 	var step: ProcedureStep = Assessment.steps[id]
 	var hops := 0
@@ -577,18 +488,10 @@ func _display_step(id: StringName) -> ProcedureStep:
 
 ## Whether a step is allowed to be NAMED yet.
 ##
-## `min_phase` started as a guard on the `display_as` redirect above - "do not
-## borrow this step''s title before its beat has started". Playtest: "'retrieve
-## crook' appears before the incident, not logical." It does, because the
-## redirect guard only ever decided which title to show, never whether to show
-## one at all: refused the redirect, `crook_retrieved` fell back to its own
-## title and the checklist read "› Retrieve the insulated rescue crook" over a
-## scene where the worker was still safely at the panel.
-##
-## `min_phase` now means the plainer thing on the step it is written on: this
-## step is not spoken about before that phase. It stays display-only - the step
-## is still gradeable, still completable, and a trainee who fetches the crook
-## early is neither stopped nor penalised for it. They are simply not told to.
+## `min_phase` means: this step is not spoken about before that phase. It stays
+## display-only - the step is still gradeable and completable, and a trainee who
+## does it early is neither stopped nor penalised for it. They are simply not
+## told to.
 ##
 ## Read by the checklist row and by the bottom-centre pill, which are the only
 ## two surfaces that name a step.
@@ -618,16 +521,6 @@ func _set_urgent(on: bool) -> void:
 	else:
 		_step_pill.add_theme_stylebox_override("panel", Tokens.glass_chip(Tokens.RADIUS_LG))
 		_step_label.add_theme_color_override("font_color", Tokens.INK)
-
-
-## The standing preamble label tracks where the kit check is. Naming and
-## reviewing ask different things of the trainee, so the reminder says which
-## one is in front of them.
-func _on_kit_stage_changed(stage: int) -> void:
-	if stage == KitBench.Stage.NAMING:
-		_kit_label.text = "Name the LVR kit items"
-	elif stage == KitBench.Stage.REVIEW:
-		_kit_label.text = "Check your list"
 
 
 ## `colour` arrives picked for text floating over the 3D scene — white for

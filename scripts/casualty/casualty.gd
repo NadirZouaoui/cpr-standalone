@@ -1,23 +1,19 @@
 class_name Casualty
 extends Node3D
-## The shocked worker.
+## The casualty.
 ##
-## Holds the clinical state - responsive, breathing, in contact - and drives
-## the rig's animations. Deliberately knows nothing about scoring: it reports
-## what happened through Events and Assessment decides what that was worth.
+## Holds the clinical state - responsive, breathing, chest exposed, pads on -
+## and drives the rig's pose. Deliberately knows nothing about scoring: it
+## reports what happened through Events and Assessment decides what that was
+## worth.
 ##
-## The important invariant is that unsafe contact while IN_CONTACT is fatal to
-## the rescuer. That rule lives here rather than in the grader because it is
-## a property of the casualty's situation, not of the checklist.
+## The exercise starts with the casualty already unresponsive and lying clear
+## of any hazard, so there is no shock, no contact to break and no drag here.
+## lay_out_for_cpr() puts the body on the floor once, at start-up.
 ##
 ## SINGLE OWNER OF THE ANIMATIONPLAYER. This is the only script that calls
-## play() on the imported AnimationPlayer. ShockCue used to drive the same
-## clips on the same player from its own timer, which meant two nodes racing
-## to start the shock a quarter of a second apart and the second one
-## restarting the lead-in the first had already begun. ShockCue now owns the
-## presentation - the rig's visibility and the arc at the breaker - and
-## listens for the state changes emitted here. If a third thing ever needs to
-## move the worker, it asks this node; it does not reach for the player.
+## play() on the imported AnimationPlayer. If anything else ever needs to move
+## the body, it asks this node; it does not reach for the player.
 ##
 ## Node references are NodePath exports rather than typed Node exports on
 ## purpose: a hand-written .tscn silently drops typed Node references unless
@@ -25,16 +21,10 @@ extends Node3D
 ## scene is edited by hand.
 
 enum State {
-	IN_CONTACT,    ## Locked to the conductor, shock animation looping.
-	COLLAPSING,    ## Contact broken, falling. Not yet touchable.
-	DOWN,          ## Unresponsive, not breathing, still in the hazard zone.
-	BEING_DRAGGED, ## Mid-extraction.
-	SAFE,          ## In the safe area, ready for the primary survey.
+	SAFE,          ## On the floor, clear of any hazard, ready for the primary survey.
 	COMPRESSIONS,  ## CPR underway.
 	ROSC,          ## Spontaneous breathing has returned.
 	RECOVERY,      ## On their side, airway protected.
-	FIDDLING,      ## Working at the panel; the shock has not happened yet.
-	WAITING,       ## Not in the room yet. The kit check is still up.
 }
 
 @export_group("Rig")
@@ -42,74 +32,48 @@ enum State {
 @export var animation_player_path: NodePath = ^"../ControlRoom/AnimationPlayer"
 
 ## The imported armature's root. The skinned mesh lives inside the .blend
-## subtree rather than under this node, so an extraction has to move *that*
-## and not this node's origin - tweening `self` looked correct in the
+## subtree rather than under this node, so laying the body out has to move
+## *that* and not this node's origin - moving `self` looked correct in the
 ## remote tree and moved nothing on screen.
 @export var rig_root_path: NodePath = ^"../ControlRoom/Armature"
 
 ## The closed-shirt skinned body - the one the trainee sees for the whole
 ## exercise up to this point. Hidden the moment the chest overlay is shown,
 ## so the two stop overlapping; not hidden any earlier, because it is the
-## skinned mesh doing the actual falling/dragging animation.
+## skinned mesh that carries the fallen pose.
 @export var closed_shirt_mesh_path: NodePath = ^"../ControlRoom/Armature/Skeleton3D/Boots1_002"
 
 ## The chest-exposed overlay mesh - the shirt-open body baked from the same
 ## fall pose as the skinned casualty, sitting in the same spot but not
 ## parented under the armature (it is a plain static MeshInstance3D, not a
 ## skinned one). Hidden until expose_chest() reveals it, and moved by hand in
-## drag_to_safety() rather than by reparenting, for the same reason `self` is
-## tweened alongside `mover` below: it is not in the armature's subtree, so
-## nothing else moves it.
+## lay_out_for_cpr() rather than by reparenting: it is not in the armature's
+## subtree, so nothing else moves it.
 @export var chest_mesh_path: NodePath = ^"../ControlRoom/Casualty_CPR_Posed"
 
-## Clip names as they arrive from Blender. The four LVR_* actions are the
-## authored sequence; the rest are placeholders that do not exist yet, and
+## Clip names as they arrive from Blender. `LVR_Fall` is the authored fall
+## whose last frame is the body lying on the floor, which is the pose the whole
+## exercise is built on. The rest are placeholders that do not exist yet, and
 ## `_play` degrades to "hold the last pose" when a name is missing.
-@export var anim_fiddle: StringName = &"LVR_Fiddle"
-@export var anim_shock_enter: StringName = &"LVR_ShockEnter"
-@export var anim_shock_loop: StringName = &"LVR_ShockHold"
 @export var anim_collapse: StringName = &"LVR_Fall"
 @export var anim_down: StringName = &""
-@export var anim_drag: StringName = &""
 @export var anim_compressions: StringName = &""
 @export var anim_breathing: StringName = &""
 @export var anim_recovery: StringName = &"LVR_Recovery"
 
-@export_group("Opening")
-## Run the fiddle-then-shock opening by itself. Off leaves the worker in
-## WAITING until something calls `begin_opening()` or `begin_shock()`.
-@export var autostart: bool = true
-
-## Hold the opening until the exercise proper begins. The kit check runs
-## first and is untimed, so without this the worker is electrocuted while
-## the trainee is still reading a quiz - and the contact clock, which is the
-## number the debrief is built around, starts against a trainee who has not
-## been let into the room yet.
-@export var wait_for_exercise_start: bool = true
-
-## How long the worker fiddles at the breaker before the shock. The idle is
-## 1.75 s, so this runs just under three cycles - long enough for the
-## trainee to look around and read the scene before the incident.
-@export var fiddle_duration: float = 5.25
-
-## Skip the opening and start already energised. For testing the rescue
-## without sitting through the fiddle; not for the shipping build.
-@export var start_energised: bool = false
-
-@export_group("Extraction")
-## Where the casualty ends up after a successful drag. Position only - the
+@export_group("Placement")
+## Where the casualty lies when the exercise starts. Position only - the
 ## marker's rotation is ignored, because the body is turned by measuring the
 ## rig's own bones rather than by copying a transform onto a mirrored basis.
 @export var safe_area_marker_path: NodePath
-@export var drag_duration: float = 3.5
 
 ## Keep the body at the height it fell at. The anchor is placed on the floor
 ## plane by eye and its Y is not meant to be authoritative.
 @export var preserve_drag_height: bool = true
 
-## Finish the drag with the body lying along world X. The compression pose,
-## the kneeling position beside the chest and the camera framing all assume
-## that axis, so the trainee has to lay him out, not merely move him.
+## Finish with the body lying along world X. The compression pose, the
+## kneeling position beside the chest and the camera framing all assume that
+## axis.
 @export var align_to_x_axis: bool = true
 
 ## Which way the head points once aligned.
@@ -129,7 +93,7 @@ enum State {
 ## physiology - it exists so the trainee experiences resuming CPR.
 @export var rosc_delay: float = 20.0
 
-var state: State = State.WAITING:
+var state: State = State.SAFE:
 	set = _set_state
 
 var responsive: bool = false
@@ -146,7 +110,7 @@ var safe_area_marker: Node3D
 
 var _shock_delivered: bool = false
 var _compression_time: float = 0.0
-var _opened: bool = false
+var _laid_out: bool = false
 
 
 func _ready() -> void:
@@ -156,7 +120,7 @@ func _ready() -> void:
 		push_error("Casualty: no AnimationPlayer at '%s'" % animation_player_path)
 	rig_root = get_node_or_null(rig_root_path) as Node3D
 	if rig_root == null:
-		push_warning("Casualty: no rig root at '%s'; extraction will not move the body"
+		push_warning("Casualty: no rig root at '%s'; the body will not be laid out"
 			% rig_root_path)
 	closed_shirt_mesh = get_node_or_null(closed_shirt_mesh_path) as Node3D
 	if closed_shirt_mesh == null:
@@ -185,34 +149,10 @@ func _ready() -> void:
 	if not safe_area_marker_path.is_empty():
 		safe_area_marker = get_node_or_null(safe_area_marker_path) as Node3D
 
-	# The other half of the extraction gate. The drag asks _try_leave_extraction()
-	# directly because it runs here; the isolation is BreakerHandle's and reaches
-	# this the only way it can - through the step it completes.
-	Events.step_completed.connect(_on_step_completed_for_extraction)
-
 	# The .blend may carry an autoplay of its own, and the imported player
 	# starts on whatever that is. Stop rather than merely declining to play.
 	if animation_player != null:
 		animation_player.stop()
-
-	if start_energised:
-		begin_shock()
-		return
-	if not autostart:
-		return
-
-	if wait_for_exercise_start and SimState.is_preamble():
-		Events.phase_changed.connect(_on_phase_changed)
-		return
-
-	begin_opening()
-
-
-func _on_phase_changed(_previous: int, _current: int) -> void:
-	if SimState.is_preamble():
-		return
-	Events.phase_changed.disconnect(_on_phase_changed)
-	begin_opening()
 
 
 func _process(delta: float) -> void:
@@ -249,80 +189,79 @@ func _play(anim: StringName, loop: bool = false) -> void:
 	animation_player.play(anim)
 
 
-## Blocks until the named clip finishes. `animation_finished` fires for
-## whatever ended, not for what was asked about, so a clip cut short by the
-## rescue landing mid-sequence would otherwise release the wrong await.
-func _await_clip(anim: StringName) -> void:
-	if animation_player == null or not animation_player.has_animation(anim):
-		await get_tree().create_timer(1.5).timeout
-		return
-	while true:
-		var finished: StringName = await animation_player.animation_finished
-		if finished == anim or not animation_player.is_playing():
-			return
-
-
 # =============================================================================
-# Opening: fiddle -> shock
+# Placement
 # =============================================================================
-## Puts the worker at the panel and starts the countdown to the incident.
-## Idempotent, so a phase that fires twice cannot restart the idle.
-func begin_opening() -> void:
-	if _opened:
+## Lays the body on the floor in the safe area, ready for the primary survey.
+## Idempotent: a second call is a no-op.
+##
+## Two steps, in this order, and the order is the point:
+##
+## 1. Apply the LAST FRAME of the fall clip in one frame. The alignment below
+##    measures the turn from the rig's own bone positions, and every CPR camera
+##    anchor is built against the axis it produces - so the bones have to be in
+##    the fallen pose BEFORE it is measured. Left in the standing pose the
+##    measurement solves for the wrong rotation and the body lands crossways,
+##    with the anchors framing empty floor. `seek(..., update = true)` applies
+##    the pose immediately rather than on the next process tick, and `pause()`
+##    stops the clip advancing past it.
+## 2. Move and turn the rig root onto the safe-area marker, and carry the
+##    chest-exposed overlay along by hand (it is a plain static mesh, not part
+##    of the armature, so nothing else moves it).
+func lay_out_for_cpr() -> void:
+	if _laid_out:
 		return
-	_opened = true
-	self.state = State.FIDDLING
-	_play(anim_fiddle, true)
-	_run_opening()
+	_laid_out = true
 
+	_snap_to_fallen_pose()
 
-func _run_opening() -> void:
-	if fiddle_duration > 0.0:
-		await get_tree().create_timer(fiddle_duration).timeout
-	# A reset, an early failure, or a scene teardown can move us on while
-	# the timer runs.
-	if not is_inside_tree() or state != State.FIDDLING:
+	if safe_area_marker == null:
+		push_warning("Casualty: no safe_area_marker set; the body stays where it fell.")
 		return
-	begin_shock()
+
+	# The rig root, not this node. The skinned mesh lives inside the .blend
+	# subtree, so moving `self` looks correct in the remote tree and moves
+	# nothing on screen.
+	var mover: Node3D = rig_root if rig_root != null else self
+	var start_basis := mover.global_transform.basis
+	var start_pos := mover.global_position
+	var end_pos := safe_area_marker.global_position
+	if preserve_drag_height:
+		end_pos.y = start_pos.y
+	var yaw := _alignment_yaw()
+
+	var chest_rel: Transform3D
+	if chest_mesh != null:
+		chest_rel = mover.global_transform.affine_inverse() * chest_mesh.global_transform
+
+	# Pre-multiplying by a world-Y rotation leaves the scale and the handedness
+	# exactly as the importer left them. The armature carries a negative Z
+	# scale from the FBX import, so its basis has a negative determinant;
+	# Euler angles taken off it do not round-trip and the body arrives
+	# inside-out.
+	var placed := Transform3D(Basis(Vector3.UP, yaw) * start_basis, end_pos)
+	mover.global_transform = placed
+	if chest_mesh != null:
+		chest_mesh.global_transform = placed * chest_rel
+	if mover != self:
+		# Keep the logical node with the body so hips_position()'s fallback and
+		# anything parented here stay in the right place.
+		var self_end := end_pos
+		if preserve_drag_height:
+			self_end.y = global_position.y
+		global_position = self_end
+
+	self.state = State.SAFE
 
 
-## Skip-into point for ShockEnter, in seconds. The first ~0.55 s of the bake
-## is just more fiddling - the jolt does not start until after it - so played
-## from zero the incident reads as the worker carrying on before shocking.
-## Nudge this in the inspector if the clip is re-baked from Blender.
-@export var shock_enter_start: float = 0.55
-
-
-## Enters the shock and holds it. Idempotent, so a clue or a debug key that
-## fires twice cannot restart the convulsion mid-way.
-func begin_shock() -> void:
-	if state == State.IN_CONTACT:
+func _snap_to_fallen_pose() -> void:
+	if animation_player == null or not animation_player.has_animation(anim_collapse):
+		push_warning("Casualty: no '%s' clip; the casualty will not be in the fallen pose."
+			% anim_collapse)
 		return
-	_opened = true
-	self.state = State.IN_CONTACT
-
-	# Opens the contact clock. Nothing else moved the phase to BREAK_CONTACT,
-	# so `SimState.contact_seconds` - the one number the debrief is built
-	# around - was reading zero on every run. Guarded rather than assigned
-	# outright so a late call cannot rewind the exercise to before the fall.
-	if SimState.phase < SimState.Phase.BREAK_CONTACT:
-		SimState.phase = SimState.Phase.BREAK_CONTACT
-
-	_play(anim_shock_enter)
-	# Cut past the clip's baked-in fiddle lead-in (see shock_enter_start).
-	# Without this the worker keeps fiddling for half a second after the arc
-	# starts burning, and the incident reads as two beats instead of one.
-	if animation_player != null and shock_enter_start > 0.0:
-		animation_player.seek(shock_enter_start, true)
-
-	# ShockEnter is a one-shot lead-in; ShockHold is the loop the trainee
-	# actually interrupts. Awaiting is safer than queue() because the rescue
-	# can land during the lead-in, and the state check below stops the hold
-	# from stomping the fall.
-	await _await_clip(anim_shock_enter)
-	if state != State.IN_CONTACT:
-		return
-	_play(anim_shock_loop, true)
+	animation_player.play(anim_collapse)
+	animation_player.seek(animation_player.get_animation(anim_collapse).length, true)
+	animation_player.pause()
 
 
 ## World position of the hips, for anything that needs to aim at the body
@@ -334,164 +273,6 @@ func hips_position() -> Vector3:
 		return global_position
 	var p := rig.bone_position()
 	return global_position if p == Vector3.ZERO else p
-
-
-# =============================================================================
-# Break contact
-# =============================================================================
-## The rescuer reached the casualty without the insulated hook and gloves.
-## This is the failure the whole exercise exists to prevent.
-func touch_unsafely(what: String = "") -> void:
-	if state == State.IN_CONTACT:
-		var detail := " " + what if what != "" else ""
-		Events.fatal_violation.emit(
-			"You contacted a casualty still connected to a live conductor%s. " % detail
-			+ "The current passed through you and there are now two casualties."
-		)
-	elif state == State.COLLAPSING:
-		Assessment.record_violation(&"contact_broken", "Reached in before the casualty was clear of the conductor.")
-
-
-## Kept for callers that predate the PPE rule.
-func touch_bare_handed() -> void:
-	touch_unsafely("bare-handed")
-
-
-## Called by the rescue hook, once Rescuer has confirmed hook + gloves.
-func break_contact_with_crook() -> void:
-	if state != State.IN_CONTACT:
-		return
-	SimState.mark_contact_broken()
-	Assessment.complete(&"contact_broken")
-	# COLLAPSING is what stops the arc: ShockCue is watching this signal, so
-	# the sparks die on the frame the hook lands rather than whenever some
-	# other script remembers to call release().
-	self.state = State.COLLAPSING
-	_play(anim_collapse)
-
-	await _await_clip(anim_collapse)
-	if not is_inside_tree() or state != State.COLLAPSING:
-		return
-
-	self.state = State.DOWN
-	# anim_down is empty until a floor idle exists; the fall's last frame
-	# stays on screen, which is the correct pose anyway.
-	_play(anim_down, true)
-	SimState.phase = SimState.Phase.EXTRACTION
-
-
-# =============================================================================
-# Extraction
-# =============================================================================
-func can_drag() -> bool:
-	return state == State.DOWN
-
-
-func drag_to_safety() -> void:
-	if not can_drag():
-		if state == State.IN_CONTACT or state == State.COLLAPSING:
-			touch_unsafely()
-		return
-
-	self.state = State.BEING_DRAGGED
-	_play(anim_drag, true)
-
-	if safe_area_marker != null:
-		# The rig root, not this node. The skinned mesh lives inside the
-		# .blend subtree, so tweening `self` looks correct in the remote tree
-		# and moves nothing on screen.
-		var mover: Node3D = rig_root if rig_root != null else self
-		var start_basis := mover.global_transform.basis
-		var start_pos := mover.global_position
-		var end_pos := safe_area_marker.global_position
-		if preserve_drag_height:
-			end_pos.y = start_pos.y
-		var yaw := _alignment_yaw()
-
-		# The chest-exposed overlay is not parented under the armature (it is
-		# a plain static mesh, not a skinned one), so it has to be carried by
-		# hand exactly like `self` below. Captured as a transform relative to
-		# `mover` at the start of the drag, rather than as a fixed offset, so
-		# it keeps whatever alignment it was baked with even if the overlay
-		# and the armature do not start out perfectly coincident.
-		var chest_rel: Transform3D
-		if chest_mesh != null:
-			chest_rel = mover.global_transform.affine_inverse() * chest_mesh.global_transform
-
-		# Assigned to a local before handing it to tween_method rather than
-		# written inline: the lambda's body is now more than one statement
-		# (it also carries the chest overlay along), and a multi-statement
-		# lambda written directly as a call argument is a trap here - the
-		# trailing comma that used to separate it from tween_method's other
-		# arguments has to sit outside the lambda's own indented block, not
-		# on the last line of an `if`.
-		var step := func(t: float) -> void:
-			var mover_xform := Transform3D(
-				Basis(Vector3.UP, yaw * t) * start_basis,
-				start_pos.lerp(end_pos, t)
-			)
-			mover.global_transform = mover_xform
-			if chest_mesh != null:
-				chest_mesh.global_transform = mover_xform * chest_rel
-
-		var tween := create_tween()
-		tween.set_ease(Tween.EASE_IN_OUT)
-		# Position and turn are driven together through one method tweener
-		# rather than through tween_property on `global_position` and
-		# `global_rotation`. The armature carries a negative Z scale from the
-		# FBX import, so its basis has a negative determinant; Euler angles
-		# taken off it do not round-trip and the body arrives inside-out.
-		# Pre-multiplying by a world-Y rotation leaves the scale and the
-		# handedness exactly as the importer left them.
-		tween.tween_method(step, 0.0, 1.0, drag_duration)
-		if mover != self:
-			# Keep the logical node with the body so hips_position()'s
-			# fallback and anything parented here stay in the right place.
-			var self_end := end_pos
-			if preserve_drag_height:
-				self_end.y = global_position.y
-			tween.parallel().tween_property(self, "global_position", self_end, drag_duration)
-		await tween.finished
-	else:
-		push_warning("Casualty: no safe_area_marker set; drag is cosmetic only")
-		await get_tree().create_timer(drag_duration).timeout
-
-	if not is_inside_tree() or state != State.BEING_DRAGGED:
-		return
-
-	self.state = State.SAFE
-	_play(anim_down, true)
-	Assessment.complete(&"drag_to_safe_area")
-	_try_leave_extraction()
-
-
-## EXTRACTION has two jobs in it, not one: drag the casualty clear, and isolate
-## the board. The phase used to end on the drag alone, which meant a trainee who
-## dragged and then walked away was carried into the primary survey with a live
-## board at their back and only a checklist row to say so.
-##
-## Either job can finish last - the taught order is drag then isolate, and
-## isolating first is permitted (BreakerHandle._finish records it rather than
-## penalising it) - so the gate is asked from both, and moves the phase only
-## when nothing is outstanding.
-##
-## `is_resolved`, not `is_complete`. A step closed as a failure is never coming
-## back, and waiting on it would strand the run in EXTRACTION for good.
-const EXTRACTION_STEPS: Array[StringName] = [&"drag_to_safe_area", &"supply_isolated"]
-
-
-func _on_step_completed_for_extraction(step_id: StringName, _at: float) -> void:
-	if EXTRACTION_STEPS.has(step_id):
-		_try_leave_extraction()
-
-
-func _try_leave_extraction() -> void:
-	if SimState.phase > SimState.Phase.EXTRACTION:
-		return
-	for step in EXTRACTION_STEPS:
-		if not Assessment.is_resolved(step):
-			return
-	SimState.phase = SimState.Phase.PRIMARY_SURVEY
 
 
 ## How far to turn the body about world Y so it finishes lying along the X
@@ -720,24 +501,11 @@ func in_recovery_pose() -> bool:
 # =============================================================================
 # Primary survey
 # =============================================================================
-## Client item 4: check the casualty is not on fire. One observation beat, and
-## the outcome is always clear — Nadir confirmed it, and there is no fire
-## simulation behind it. The fire blanket stays in the kit as the answer to a
-## question this run does not ask.
-func check_for_fire() -> bool:
-	Assessment.complete(&"fire_checked")
-	Events.center_message_requested.emit(
-		"No burning clothing, no arcing. The casualty is not alight.",
-		Tokens.SUCCESS, 3.5
-	)
-	return false
-
-
 ## Client item 6, first half: roll the casualty and look in the mouth for a
 ## blockage. Rolls and reports; CprStation owns the dwell and calls
 ## end_airway_inspection() to roll back.
 ##
-## The finding is always "clear". Like the fire check, this is an observation
+## The finding is always "clear". This is an observation
 ## the trainee has to actually make rather than a puzzle with an answer.
 ##
 ## The finding line says the roll back is coming. The beat is a roll onto the
@@ -898,15 +666,6 @@ func expose_chest() -> void:
 # Resuscitation
 # =============================================================================
 func start_compressions() -> void:
-	# Still where he fell, or still moving. Compressions in the hazard zone
-	# are not a scoring mistake to be written down afterwards - they are a
-	# thing the trainee should not be able to start at all.
-	if state == State.DOWN or state == State.BEING_DRAGGED:
-		Events.center_message_requested.emit(
-			"Drag the casualty clear and lay him out before starting compressions.",
-			Tokens.WARNING, 3.0
-		)
-		return
 	if not airway_open:
 		Assessment.record_violation(&"airway_opened", "Compressions begun with the airway unmanaged.")
 	if state == State.ROSC or state == State.RECOVERY:
@@ -922,7 +681,7 @@ func start_compressions() -> void:
 	_play(anim_compressions, true)
 
 	# `compressions_started` and `compressions_resumed` were completed here.
-	# Both ids were retired from lvr_cpr_procedure.tres and every call was a
+	# Both ids were retired from cpr_procedure.tres and every call was a
 	# push_warning no-op (PROJECT_STATUS.md §6.4); the compression work is
 	# graded once, as `cpr_performed`, off the CPR spine's own metrics. The
 	# phase move is the only thing this branch was really doing.

@@ -1,50 +1,40 @@
 extends Node
-## Coarse phase machine for the LVR + CPR exercise.
+## Coarse phase machine for the standalone CPR exercise.
 ##
 ## Deliberately coarse: fine-grained ordering lives in Assessment as
 ## ProcedureStep prerequisites, not as branches here. This tracks only
 ## "what part of the exercise are we in", for HUD, waypoints and audio.
+##
+## The exercise now begins with the casualty already clear of any hazard, so
+## there is no kit check, hazard assessment or extraction to model. The run
+## starts in PRIMARY_SURVEY and the clock starts when the trainee dismisses
+## the opening brief (see begin_exercise()).
 
 enum Phase {
-	KIT_CHECK,      ## Identify the LVR kit. Untimed, and the room is empty.
-	BRIEFING,       ## Intro card and controls tutorial.
-	SCENE_SAFETY,   ## Observer posted, PPE on, hazard identified.
-	BREAK_CONTACT,  ## Casualty is being shocked. Crook out, supply killed.
-	EXTRACTION,     ## Casualty has dropped. One-man drag to the safe area.
+	BRIEFING,       ## Opening brief up. Untimed, nothing gradeable happening.
 	PRIMARY_SURVEY, ## Response, breathing, send for help, call for the AED.
 	RESUSCITATION,  ## Compressions, pads, analyse, shock, resume, swap.
 	RECOVERY,       ## Signs of life. Recovery position, AED left attached.
 	DEBRIEF,        ## Results screen. Terminal.
 }
 
-## Everything up to and including BRIEFING is preamble: no clock, no casualty
-## in the room, nothing gradeable happening in world. Anything that needs to
-## know "has the exercise actually started" should compare against this
-## rather than against a specific phase, so inserting another preamble screen
-## later does not break it.
+## Everything up to and including BRIEFING is preamble: no clock, nothing
+## gradeable. Anything that needs to know "has the exercise actually started"
+## should compare against this rather than a specific phase.
 const LAST_PREAMBLE_PHASE := Phase.BRIEFING
 
-var phase: Phase = Phase.KIT_CHECK:
+var phase: Phase = Phase.BRIEFING:
 	set = _set_phase
 
 ## Wall-clock seconds since the exercise proper began (leaving the preamble).
 var elapsed: float = 0.0
 
-## Seconds the casualty spent in contact with the live conductor. The single
-## most clinically meaningful number the exercise produces, so it is tracked
-## independently of the checklist and surfaced in the debrief.
-var contact_seconds: float = 0.0
-
 var _running: bool = false
-var _contact_live: bool = false
 
 
 func _process(delta: float) -> void:
-	if not _running:
-		return
-	elapsed += delta
-	if _contact_live:
-		contact_seconds += delta
+	if _running:
+		elapsed += delta
 
 
 func _set_phase(next: Phase) -> void:
@@ -53,22 +43,13 @@ func _set_phase(next: Phase) -> void:
 	var previous := phase
 	phase = next
 
-	# The kit check and the briefing are untimed - the trainee is being
-	# taught, not assessed, until they are turned loose in the room. Written
-	# as a crossing of the preamble boundary rather than "previous was
-	# BRIEFING" so that begin_exercise(), which skips straight from
-	# KIT_CHECK to SCENE_SAFETY, still starts the clock.
+	# The brief is untimed - the trainee is being told the scenario, not
+	# assessed. Written as a crossing of the preamble boundary so that anything
+	# that jumps straight past BRIEFING still starts the clock.
 	if previous <= LAST_PREAMBLE_PHASE and next > LAST_PREAMBLE_PHASE:
 		_running = true
 		elapsed = 0.0
 		Events.simulation_started.emit()
-
-	# Contact runs from the moment the trainee is free to act until the
-	# casualty is clear of the conductor.
-	if next == Phase.BREAK_CONTACT:
-		_contact_live = true
-	elif previous == Phase.BREAK_CONTACT:
-		_contact_live = false
 
 	if next == Phase.DEBRIEF:
 		_running = false
@@ -82,14 +63,15 @@ func advance() -> void:
 		self.phase = (phase + 1) as Phase
 
 
-## Leave the preamble and start the clock. Called once, by whichever screen
-## is last in the pre-exercise chain - currently the kit check.
+## Leave the preamble and start the clock. Called once, by the opening brief.
+## Lands in PRIMARY_SURVEY, which is what hands control to the CPR spine
+## (main.gd enters it on this phase change).
 func begin_exercise() -> void:
 	if phase <= LAST_PREAMBLE_PHASE:
-		self.phase = Phase.SCENE_SAFETY
+		self.phase = Phase.PRIMARY_SURVEY
 
 
-## True while the room should still be empty: no casualty, no arc, no timer.
+## True while the brief is up and the clock is not running.
 func is_preamble() -> bool:
 	return phase <= LAST_PREAMBLE_PHASE
 
@@ -102,15 +84,7 @@ func phase_name() -> String:
 	return String(Phase.keys()[phase]).capitalize()
 
 
-## Stops the contact clock early - the crook broke contact but the casualty
-## has not finished falling, so the phase itself has not ended yet.
-func mark_contact_broken() -> void:
-	_contact_live = false
-
-
 func reset() -> void:
 	_running = false
-	_contact_live = false
 	elapsed = 0.0
-	contact_seconds = 0.0
-	phase = Phase.KIT_CHECK
+	phase = Phase.BRIEFING

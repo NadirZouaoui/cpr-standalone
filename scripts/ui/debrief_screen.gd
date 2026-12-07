@@ -223,19 +223,23 @@ func _populate() -> void:
 			Assessment.order.size(),
 		], Tokens.FONT_SM, Tokens.INK_MUTED))
 
-	# A critical step can fail the run two ways, and the headline has to say
+	# A critical step can fail the run three ways, and the headline has to say
 	# which: "missed" for one that was never done, "out of order" for one that
-	# was done but before its prerequisites. Telling a trainee a step they
-	# performed was missed teaches nothing.
+	# was done but before its prerequisites, "not performed correctly" for one
+	# that was done in order but below its quality floor (a wrong pad site).
+	# Telling a trainee a step they performed was missed teaches nothing.
 	var critical := Assessment.failed_critical()
 	if not critical.is_empty():
 		var missed: Array[String] = []
 		var reordered: Array[String] = []
+		var poor: Array[String] = []
 		for id in critical:
-			if Assessment.completed.has(id):
+			if not Assessment.completed.has(id):
+				missed.append(String(Assessment.steps[id].title))
+			elif Assessment.completed[id]["out_of_order"]:
 				reordered.append(String(Assessment.steps[id].title))
 			else:
-				missed.append(String(Assessment.steps[id].title))
+				poor.append(String(Assessment.steps[id].title))
 		if not missed.is_empty():
 			_column.add_child(_centred("Critical step(s) missed: " + ", ".join(missed),
 				Tokens.FONT_SM, Tokens.DANGER))
@@ -243,6 +247,10 @@ func _populate() -> void:
 			_column.add_child(_centred(
 				"Critical step(s) performed out of order: " + ", ".join(reordered),
 				Tokens.FONT_SM, Tokens.WARNING))
+		if not poor.is_empty():
+			_column.add_child(_centred(
+				"Critical step(s) not performed correctly: " + ", ".join(poor),
+				Tokens.FONT_SM, Tokens.DANGER))
 
 	_column.add_child(_metrics_row())
 	_column.add_child(_rule(Tokens.INK_FAINT, 0.20))

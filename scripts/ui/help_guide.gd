@@ -1,9 +1,8 @@
 extends CanvasLayer
 ## [H] Help - how to do the thing in front of you, and a yellow arrow to where.
 ##
-## Client feedback, 23 Sep 2026: a non-technical tester dragged the casualty
-## clear and then had no idea what came next. The one job left, isolating at
-## the breaker, had its label on the handle behind him.
+## Client feedback, 23 Sep 2026: a non-technical tester stalled with the only
+## live direction off screen. So:
 ##
 ##   1. A standing "[H] Help" chip, top right, for the whole run.
 ##   2. [H] opens a card - what the screen is currently asking for and how to
@@ -24,7 +23,6 @@ extends CanvasLayer
 ## Asking for help is written to the transcript (category "help"), once per
 ## objective, and never scored. Owns no state the run depends on.
 
-const TutorialScript := preload("res://scripts/ui/controls_tutorial.gd")
 const EdgeScript := preload("res://scripts/ui/edge_indicators.gd")
 
 ## Above the HUD (5) and the body pointers (6), below the centre card (8) and
@@ -43,15 +41,14 @@ const AUTO_SECONDS_FAST := 25.0
 const CARD_SECONDS := 18.0
 const ARROW_SECONDS := 45.0
 
-## Narrow and short on purpose: the controls are the tutorial's job, and a
-## tall card covered the objective pill, the held-item chip and the edge arrow.
+## Narrow and short on purpose: a tall card covered the objective pill and the
+## edge arrow.
 const CARD_WIDTH := 330.0
 const TOP_MARGIN := 24.0
 const RIGHT_MARGIN := 24.0
 
 const NUDGE_TEXT := "Not sure what to do next? Press H for help."
 
-const PICKUP := "To take something from the bench, aim the dot at it and left-click. Press G to put a tool back down."
 const CASUALTY_FIRST := "If no labels are showing on the casualty, left-click 'Interact with casualty' on him. "
 const COMPRESS := "During compressions, press the left mouse button to push down and release it to let the chest come back up, in time with the beat you hear."
 const LABELS_HOW := "Labels on the casualty show what you can do: aim the dot at one and left-click it. "
@@ -72,49 +69,13 @@ const TREAT := {
 ## Per procedure step, for the steps the HUD names. `target` is resolved every
 ## frame (see _target_point):
 ##   "casualty"      the casualty's hips
-##   "kit"           the middle of the bench
+##   "bench"         the two-way radio, which stands on the bench
 ##   "id:<id>"       the Interactable with that id
 ##   "node:<name>"   a node in the room, by name
-## `held_item` / `target_held` / `where_held` / `how_held`: once that item is in
-## the hand, point at the second target and say the second half instead.
 ## `near_hide`: metres; the arrow stands down once the trainee is that close.
 ## Casualty targets default to 1.8. `fast` uses the short idle timings. `wait`
 ## means there is nothing to do, so the idle clock does not run.
-const STEP_HELP := {
-	&"kit_identified": {
-		"how": "Walk to the bench. To name an item as rescue kit, aim the dot at it, left-click, and pick its name from the list. Click it again to take it back. Press Enter when you are done to check your list.",
-		"target": "kit", "where": "The bench", "near_hide": 2.5,
-	},
-	&"ppe_donned": {"how": PICKUP, "target": "kit", "where": "The bench", "near_hide": 2.5},
-	&"torch_taken": {"how": PICKUP, "target": "kit", "where": "The bench", "near_hide": 2.5},
-	&"hazard_identified": {
-		"how": "Aim the dot at the breaker board and left-click. A list opens: click the lines to tick them, then confirm.",
-		"target": "id:breaker_panel", "where": "Breaker board",
-	},
-	&"panel_opened": {
-		"how": "Aim the dot at the breaker board door and left-click to open it.",
-		"target": "id:breaker_panel", "where": "Breaker board",
-	},
-	&"hazards_reassessed": {
-		"how": "Aim the dot inside the open board and left-click. A list opens: click the lines to tick them, then confirm.",
-		"target": "id:breaker_busbars", "where": "Inside the board",
-	},
-	&"isolation_point_signed": {
-		"how": PICKUP + " Then aim the dot at the place on the board where it goes and left-click.",
-		"target": "kit", "where": "The bench", "near_hide": 2.5,
-		"held_item": &"isolation_sign", "target_held": "id:breaker_sign_mount", "where_held": "The board",
-		"how_held": "Aim the dot at the place on the board where it goes and left-click.",
-	},
-	&"crook_retrieved": {
-		"title": "Break contact with the live hazard",
-		"how": "Hurry. " + PICKUP + " To act on the worker, aim the dot at him and left-click.",
-		"target": "casualty", "where": "The worker", "fast": true,
-	},
-	&"contact_broken": {
-		"how": "Hurry. " + PICKUP + " To act on the worker, aim the dot at him and left-click.",
-		"target": "casualty", "where": "The worker", "fast": true,
-	},
-}
+const STEP_HELP := {}
 ## Per CPR spine state, asked BEFORE the checklist: `cpr_performed` and
 ## `aed_used` are graded at the end of the phase, so next_step() names the
 ## compression set for every beat after the pulse check. Each line here is the
@@ -135,7 +96,7 @@ const CPR_STATE_HELP := {
 	CprStation.STATE_AED_FETCH: {
 		"title": PERFORM,
 		"how": "If you are kneeling, press C to stand up. Walk to the bench, aim the dot at what you need and left-click to pick it up.",
-		"target": "kit", "where": "The bench", "fast": true,
+		"target": "bench", "where": "The bench", "fast": true,
 	},
 	CprStation.STATE_AED_DEPLOY: {
 		"title": PERFORM,
@@ -166,12 +127,12 @@ const CPR_STATE_HELP := {
 const AWAIT_CALL := {
 	"title": "Treat the casualty",
 	"how": "If you are kneeling, press C to stand up. Walk to the bench, aim the dot at what you need and left-click.",
-	"target": "kit", "where": "The bench",
+	"target": "bench", "where": "The bench",
 }
 
 const WAIT_WATCH := {
 	"title": "Keep watching",
-	"how": "Nothing needs doing yet. Keep an eye on the worker.",
+	"how": "Nothing needs doing yet. Keep an eye on the casualty.",
 	"wait": true,
 }
 
@@ -179,23 +140,6 @@ const CHOICE := {
 	"title": "Answer the question",
 	"how": "Aim the dot at your answer on the card in front of you and left-click it.",
 }
-
-## The extraction's two jobs are a silent choice of order, and both carry
-## suppress_prompt. So the card names neither and orders nothing: it says how
-## the labels work and that an arrow at the edge shows where one is.
-const EXTRACTION_BOTH := {
-	"title": "Two things to do",
-	"how": "Labels show what needs doing now. Choose which to do first, aim the dot at its label and left-click. If a label is out of view, a yellow arrow at the edge of the screen shows which way to turn.",
-	"fast": true,
-}
-const EXTRACTION_ONE := {
-	"title": "One thing left",
-	"how": "One label is left. If it is out of view, turn the way the yellow arrow at the edge of the screen points, then aim the dot at the label and left-click.",
-	"fast": true,
-}
-
-
-const EXTRACTION_STEPS: Array[StringName] = [&"drag_to_safe_area", &"supply_isolated"]
 
 var _root: Control
 var _chip: PanelContainer
@@ -231,9 +175,7 @@ func _ready() -> void:
 	var progress := [
 		[Events.step_completed, 2], [Events.step_failed, 2],
 		[Events.phase_changed, 2], [Events.cpr_state_changed, 2],
-		[Events.compression_delivered, 3], [Events.kit_answer_recorded, 1],
-		[Events.kit_stage_changed, 1], [Events.hazard_answer_recorded, 3],
-		[Events.review_answered, 2], [Events.aed_picked_up, 0],
+		[Events.compression_delivered, 3], [Events.aed_picked_up, 0],
 		[Events.aed_placed, 0], [Events.aed_pad_placed, 3],
 		[Events.breathing_checked, 1], [Events.casualty_actions_requested, 1],
 	]
@@ -242,13 +184,6 @@ func _ready() -> void:
 		var argc: int = entry[1]
 		sig.connect(_on_progress if argc == 0 else _on_progress.unbind(argc))
 
-	_connect_hand.call_deferred()
-
-
-func _connect_hand() -> void:
-	var slot := get_tree().get_first_node_in_group(HandSlot.GROUP) as HandSlot
-	if slot != null:
-		slot.held_changed.connect(func(_id): _on_progress())
 
 # =============================================================================
 # Frame
@@ -265,10 +200,7 @@ func _process(delta: float) -> void:
 		_current = _objective()
 
 	var live := not _current.is_empty()
-	# The tutorial hides the rest of the UI; the chip comes back only on the
-	# card that teaches it.
-	var tutorial_hides := TutorialScript.running and TutorialScript.current_try != &"help"
-	_chip.visible = _card.visible or (live and not tutorial_hides)
+	_chip.visible = _card.visible or live
 	if _card.visible:
 		_dock_card()
 
@@ -296,7 +228,7 @@ func _process(delta: float) -> void:
 	if _card.visible:
 		_where.visible = _arrow.get("target") != null
 
-	if _headless or TutorialScript.running or not live or _current.get("wait", false) or _card.visible:
+	if _headless or not live or _current.get("wait", false) or _card.visible:
 		return
 	_idle += delta
 	var fast: bool = _current.get("fast", false)
@@ -341,8 +273,7 @@ func _open(automatic: bool) -> void:
 	_arrow_left = ARROW_SECONDS
 	_set_nudge(false)
 
-	# The tutorial's own "try it now" is not the trainee asking for help.
-	if _current.is_empty() or TutorialScript.running:
+	if _current.is_empty():
 		return
 	var title := String(_current.get("title", ""))
 	if not _logged.has(title):
@@ -398,7 +329,7 @@ func _pills_drawn() -> bool:
 	var root: Node = get_parent()
 	if root == null:
 		return false
-	for path in [^"CasualtyActions", ^"CasualtyPill", ^"ExtractionPointers", ^"ControlsTutorial"]:
+	for path in [^"CasualtyActions", ^"CasualtyPill"]:
 		var owner_node: Node = root.get_node_or_null(path)
 		if owner_node == null:
 			continue
@@ -410,7 +341,7 @@ func _pills_drawn() -> bool:
 	return false
 
 
-## The checklist is faded out during the tutorial; faded counts as absent.
+## A checklist that is hidden or faded counts as absent.
 func _checklist_bottom() -> float:
 	var hud: Node = get_parent().get_node_or_null(^"Hud") if get_parent() != null else null
 	var panel: Object = hud.get("_checklist_panel") if hud != null else null
@@ -441,13 +372,23 @@ func _objective() -> Dictionary:
 	if SimState.phase == SimState.Phase.DEBRIEF:
 		return {}
 	if SimState.is_preamble():
-		return _from_step(&"kit_identified")
+		return {}
 
 	# The choice card owns the screen while it is up; help says how to answer,
 	# never what.
 	var menu: Node = get_parent().get_node_or_null(^"CasualtyActions") if get_parent() != null else null
 	if menu != null and menu.get("choice_hold") == true:
 		return _keyed(CHOICE, "choice")
+
+	# Help is chosen but not yet made: the radio is the only thing to do.
+	if menu != null and menu.get("call_hold") == true:
+		var calling := TREAT.duplicate()
+		calling["title"] = "Make the call on the radio"
+		calling["how"] = "Press C to stand up, walk to the two-way radio on the bench, aim the dot at it and left-click."
+		calling["target"] = "bench"
+		calling["where"] = "The bench"
+		calling.erase("near_hide")
+		return _keyed(calling, "call:bench")
 
 	var station := CprStation.get_current()
 	if station != null and station.is_phase_entered():
@@ -456,16 +397,6 @@ func _objective() -> Dictionary:
 			return _keyed(AWAIT_CALL, "cpr:handover:call")
 		if CPR_STATE_HELP.has(state):
 			return _keyed(CPR_STATE_HELP[state], "cpr:%d" % state)
-
-	if int(SimState.phase) == int(SimState.Phase.EXTRACTION):
-		var left := 0
-		for id in EXTRACTION_STEPS:
-			if Assessment.steps.has(id) and not Assessment.is_resolved(id):
-				left += 1
-		if left >= 2:
-			return _keyed(EXTRACTION_BOTH, "extraction:2")
-		if left == 1:
-			return _keyed(EXTRACTION_ONE, "extraction:1")
 
 	var step := Assessment.next_step()
 	if step == &"" or not Assessment.steps.has(step):
@@ -479,7 +410,7 @@ func _objective() -> Dictionary:
 		# never to the AED (client, 23 Sep).
 		if step == &"send_for_help" or step == &"call_for_aed":
 			var calling := TREAT.duplicate()
-			calling["target"] = "kit"
+			calling["target"] = "bench"
 			calling["where"] = "The bench"
 			calling.erase("near_hide")
 			return _keyed(calling, "treat:bench")
@@ -503,14 +434,6 @@ func _from_step(id: StringName) -> Dictionary:
 			else String(id).capitalize()
 	if String(out.get("how", "")) == "":
 		out["how"] = "Aim the dot at what you want to use and left-click. The text under the dot says what the click will do."
-	if out.has("held_item") and _held_item() == out["held_item"]:
-		out["target"] = out.get("target_held", "")
-		out["where"] = out.get("where_held", "")
-		if out.has("how_held"):
-			out["how"] = out["how_held"]
-		# A new key, so a card that is up re-reads itself the moment the item
-		# is picked up.
-		out["key"] = String(id) + ":held"
 	return out
 
 
@@ -520,11 +443,6 @@ func _player_within(point: Vector3, metres: float) -> bool:
 		return false
 	var d := player.global_position - point
 	return Vector2(d.x, d.z).length() < metres
-
-
-func _held_item() -> StringName:
-	var slot := get_tree().get_first_node_in_group(HandSlot.GROUP) as HandSlot
-	return slot.held_item_id if slot != null else &""
 
 
 # =============================================================================
@@ -539,15 +457,8 @@ func _target_point(spec: String) -> Variant:
 	if spec == "casualty":
 		var body := get_tree().get_first_node_in_group(&"casualty") as Casualty
 		return body.hips_position() + Vector3.UP * 0.3 if body != null else null
-	if spec == "kit":
-		var sum := Vector3.ZERO
-		var n := 0
-		for node in get_tree().get_nodes_in_group(&"kit_inspect"):
-			var n3 := node as Node3D
-			if n3 != null and n3.is_visible_in_tree():
-				sum += _world_point(n3)
-				n += 1
-		return sum / float(n) if n > 0 else null
+	if spec == "bench":
+		spec = "id:emergency_radio"
 	if spec.begins_with("id:"):
 		var want := StringName(spec.substr(3))
 		for node in get_tree().get_nodes_in_group(Interactable.GROUP):

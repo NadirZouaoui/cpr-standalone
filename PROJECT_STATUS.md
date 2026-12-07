@@ -1,3 +1,5 @@
+> **STANDALONE CPR CUT.** This copy has the LVR half removed - see `STANDALONE.md`. Anything below about the kit check, hazards, isolation, contact, extraction, the tutorial or the fire check describes the original LVR CPR and no longer applies.
+
 # LVR CPR — Project Status
 
 **Single source of truth for the state of play.** Updated 2 Sep 2026.

@@ -2,19 +2,15 @@ extends CanvasLayer
 ## Screen-edge arrows to the things the run marks in the world.
 ##
 ## Client, 23 Sep 2026: "make the yellow pointers point to the side of the
-## screen if the player is not looking in their direction, like in video games.
-## Do the same for 'isolate circuit breaker', since that's when the player faces
-## the other direction."
+## screen if the player is not looking in their direction, like in video games."
 ##
 ## Anything that wants an arrow joins GROUP for as long as it wants one, and may
 ## carry an "edge_label" meta for the tag beside it:
 ##
-##   - the yellow objective beacons (objective_beacon.gd) while they are shown,
-##   - the anchors of the two extraction pills (extraction_pointers.gd),
 ##   - the anchor of the "Interact with casualty" pill (casualty_pill.gd).
 ##
-## Nothing is drawn for a target that is in view - there the beacon or the pill
-## is its own sign. Screen-space, so it follows whichever camera is current.
+## Nothing is drawn for a target that is in view - there the pill is its own
+## sign. Screen-space, so it follows whichever camera is current.
 
 const GROUP := &"edge_target"
 ## Above the HUD (5) and the pills (6), below the centre card (8) and every

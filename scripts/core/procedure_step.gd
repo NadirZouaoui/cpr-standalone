@@ -29,6 +29,11 @@ extends Resource
 ## of points. Danger check and proving-dead are the obvious candidates.
 @export var critical: bool = false
 
+## For a critical step that is graded on quality: completing it below this
+## quality still fails the assessment. 0 (the default) means quality never fails
+## the step by itself. Pad placement uses 1.0 - every pad has to be on its site.
+@export_range(0.0, 1.0, 0.01) var quality_floor: float = 0.0
+
 @export_group("Gating")
 ## Earliest SimState.Phase at which this step should be offered on the HUD.
 ## -1 leaves it ungated.

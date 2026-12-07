@@ -74,23 +74,6 @@ func _probe() -> void:
 		out.append("  can_interact=%s prompt='%s'"
 			% [current.can_interact(), current.prompt_text()])
 
-	# Where the panel is from here, whether or not the ray found it.
-	var door := get_tree().current_scene.get_node_or_null(
-		"ControlRoom/Breaker_002"
-	) as Node3D
-	if door != null:
-		var centre := door.global_transform * (
-			(door as MeshInstance3D).mesh.get_aabb().get_center()
-			if door is MeshInstance3D and (door as MeshInstance3D).mesh != null
-			else Vector3.ZERO
-		)
-		var to_door := centre - global_position
-		out.append("door centre %s" % centre)
-		out.append("  distance %.3f m, off-axis %.1f deg, hitbox=%s"
-			% [to_door.length(),
-			rad_to_deg((-global_transform.basis.z).angle_to(to_door)),
-			door.get_node_or_null("PanelHitbox") != null])
-
 	var text := "\n".join(out) + "\n\n"
 	var path := "user://interaction_probe.txt"
 	var f := FileAccess.open(path, FileAccess.READ_WRITE)
@@ -145,11 +128,10 @@ func _resolve(collider: Object) -> Interactable:
 	# Colliders usually sit under the mesh, with the Interactable as a
 	# sibling or a child of the same body. Check children first, then walk up.
 	#
-	# A mesh can carry more than one: the bench props are a kit item to name
-	# during the preamble and a tool to pick up after it. An available one
-	# always wins over an unavailable one, so which affordance the trainee
-	# gets is decided by the phase rather than by the order two unrelated
-	# binder nodes happened to run in.
+	# A mesh can carry more than one Interactable. An available one always wins
+	# over an unavailable one, so which affordance the trainee gets is decided
+	# by state rather than by the order two unrelated binder nodes happened to
+	# run in.
 	var node := collider as Node
 	var fallback: Interactable = null
 

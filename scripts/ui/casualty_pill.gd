@@ -103,7 +103,7 @@ func _wanted(body: Casualty) -> bool:
 
 	var menu: Node = get_parent().get_node_or_null(^"CasualtyActions") if get_parent() != null else null
 	if menu != null:
-		if menu.get("choice_hold") == true:
+		if menu.get("choice_hold") == true or menu.get("call_hold") == true:
 			return false
 		if menu.has_method("has_visible_pointer") and menu.has_visible_pointer():
 			return false

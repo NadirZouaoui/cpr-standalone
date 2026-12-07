@@ -1,9 +1,8 @@
 extends Node
-## Headless regression check for `resources/procedures/lvr_cpr_procedure.tres`.
+## Headless regression check for `resources/procedures/cpr_procedure.tres`.
 ##
 ##   & "C:\Program Files\Godot.exe" --headless --path <project> res://tools/check_procedure_order.tscn
 ##
-## This is the contract every later task codes against (docs/OVERNIGHT_PLAN.md §2).
 ## It does not touch the scene tree - `Assessment` is an autoload and has already
 ## loaded the procedure by the time `_ready()` runs here - so it is cheap enough
 ## to run after every change to the resource.
@@ -155,19 +154,10 @@ func _check_happy_path() -> void:
 # =============================================================================
 ## `display_as` is the gotcha mechanism: a step whose own name would give the
 ## answer away points at the goal of the beat it sits in, and the HUD says that
-## instead. It is only honest while the redirect stays inside its own beat.
-##
-## `ppe_donned` carried `display_as = contact_broken` left over from when PPE
-## sat inside the break-contact window. Moving it to the front of the procedure
-## - gloves on before work commences - left the redirect pointing five steps
-## downstream, so the first pill of the run, straight out of the kit check with
-## the worker still safely at the panel, was a flashing red "Break contact with
-## the live hazard". Every gate was correct; only the sentence was wrong, which
-## is why nothing else caught it.
-##
-## The invariant is `category`: a redirect speaks for the beat it is in, so its
-## target must share that beat. Transitive reachability is not enough - almost
-## everything in a linear procedure is downstream of almost everything else.
+## instead. It is only honest while the redirect stays inside its own beat, so
+## the invariant is `category`: a redirect speaks for the beat it is in, and its
+## target must share that beat. The current procedure uses no redirects and no
+## urgent steps; this keeps it that way unless a change is deliberate.
 func _check_step_pill() -> void:
 	_section("Step pill names the beat the trainee is in")
 	Assessment.reset()
@@ -183,51 +173,14 @@ func _check_step_pill() -> void:
 			"'%s' (%s) redirects to '%s' (%s) - same beat" % [
 				id, step.category, shown.id, shown.category])
 
-	# The urgent treatment is danger-red and flashing, reserved for the one beat
-	# where seconds of delay are the injury. Walk the happy path and assert it
-	# never appears while the trainee's actual next job is somewhere else.
-	Assessment.reset()
-	SimState.begin_exercise()
-	var urgent_beat: StringName = &"break_contact"
-	var wrong: Array[String] = []
+	# The urgent treatment is danger-red and flashing, reserved for a beat where
+	# seconds of delay are the injury itself. Nothing in the standalone CPR
+	# procedure is that, so a step turning urgent is a change worth noticing.
+	var urgent: Array[String] = []
 	for id in Assessment.order:
-		var next := Assessment.next_step()
-		if next != &"":
-			var step: ProcedureStep = Assessment.steps[next]
-			var shown: ProcedureStep = _display_step(next)
-			if shown.urgent and step.category != urgent_beat:
-				wrong.append("%s -> \"%s\"" % [next, shown.title])
-		Assessment.complete(id)
-	_ok(wrong.is_empty(),
-		"the urgent pill only ever flashes during the break-contact beat %s"
-			% ", ".join(wrong))
-
-	Assessment.reset()
-	SimState.reset()
-
-	# The same sentence, from the other direction: walk the procedure with the
-	# phase machine held at SCENE_SAFETY - the worker upright at the panel, the
-	# trainee free to prepare - and assert nothing on screen ever claims the
-	# casualty is in contact with a live conductor.
-	#
-	# The playtest that forced this: fetching the crook early is legal and
-	# sensible, and it made `contact_broken` the next available step while the
-	# worker was still working. Checklist row and pill both went danger-red
-	# before anything had happened, and the category invariant above could not
-	# see it - both steps genuinely are the break-contact beat.
-	Assessment.reset()
-	SimState.begin_exercise()
-	var early: Array[String] = []
-	for id in Assessment.order:
-		var next := Assessment.next_step()
-		if next != &"":
-			var shown: ProcedureStep = _display_step(next)
-			if shown.urgent:
-				early.append("%s -> \"%s\"" % [next, shown.title])
-		Assessment.complete(id)
-	_ok(early.is_empty(),
-		"nothing flashes the break-contact beat while the phase is still scene safety %s"
-			% ", ".join(early))
+		if (Assessment.steps[id] as ProcedureStep).urgent:
+			urgent.append(String(id))
+	_ok(urgent.is_empty(), "no step is flagged urgent %s" % ", ".join(urgent))
 
 	Assessment.reset()
 	SimState.reset()

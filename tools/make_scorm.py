@@ -67,7 +67,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "scorm_build"
 MANIFEST = ROOT / "scorm" / "imsmanifest.xml"
 WRAPPER = ROOT / "scorm" / "vendor" / "SCORM_API_wrapper.js"
-OUT = ROOT / "build" / "LVR_CPR_SCORM12.zip"
+OUT = ROOT / "build" / "CPR_SCORM12.zip"
 
 # Written by the export. A missing one of these means the export did not run,
 # or ran into a different folder than the preset's export_path.

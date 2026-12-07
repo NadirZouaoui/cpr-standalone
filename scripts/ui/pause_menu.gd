@@ -116,9 +116,9 @@ func open() -> void:
 	if is_open():
 		return
 
-	# A fatal contact is terminal by design. Letting the trainee pause out of
+	# A fatal outcome is terminal by design. Letting the trainee pause out of
 	# the fail screen and resume would undo the only thing that makes the
-	# no-bare-contact rule mean anything.
+	# rule they broke mean anything.
 	if Events.open_uis.has(&"fail_screen"):
 		return
 
@@ -147,7 +147,7 @@ func close() -> void:
 # =============================================================================
 ## Same teardown as the fail screen's restart, plus a sweep of any UI that
 ## was on screen when the trainee paused. Without the sweep, pausing out of
-## the kit check and retrying reloads the scene with `kit_check` still
+## the opening brief and retrying reloads the scene with `cpr_brief` still
 ## registered as open, which leaves the fresh run frozen with a loose cursor.
 func _on_retry() -> void:
 	_root.visible = false
@@ -158,7 +158,6 @@ func _on_retry() -> void:
 
 	Assessment.reset()
 	SimState.reset()
-	Rescuer.reset()
 	# Release the pointer lock before reload so the browser can grant a new one
 	# when the opening card's button is clicked in the fresh scene. Without this
 	# the mouse stays captured across the scene reload on Web and the begin

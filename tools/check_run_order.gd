@@ -61,20 +61,14 @@ func _ready() -> void:
 	_finish()
 
 
-## The run, in the order a trainee performs it. Everything before the CPR spine
-## is completed directly - those beats belong to the room and have their own
-## checks - but everything from the breathing check on goes through the real
-## station and casualty methods, because the point here is WHEN each step lands.
+## The run, in the order a trainee performs it. The primary-survey beats are
+## completed directly, but everything from the breathing check on goes through
+## the real station and casualty methods, because the point here is WHEN each
+## step lands.
 func _play_run(station: CprStation, casualty: Casualty) -> void:
-	# `torch_taken` sits with the gloves, before the incident. It gates nothing,
-	# but main.gd fails it on leaving SCENE_SAFETY, so a clean run has to take
-	# it here rather than at the end - which is exactly the ordering this file
-	# exists to assert.
-	for id in [&"kit_identified", &"ppe_donned", &"torch_taken",
-			&"hazard_identified", &"panel_opened", &"hazards_reassessed",
-			&"isolation_point_signed", &"crook_retrieved", &"contact_broken",
-			&"drag_to_safe_area", &"supply_isolated", &"fire_checked",
-			&"check_response", &"send_for_help", &"call_for_aed"]:
+	# The exercise now starts at the primary survey, so these are the only
+	# beats that come before the CPR spine.
+	for id in [&"check_response", &"send_for_help", &"call_for_aed"]:
 		Assessment.complete(id)
 	casualty.open_airway()
 	await get_tree().process_frame

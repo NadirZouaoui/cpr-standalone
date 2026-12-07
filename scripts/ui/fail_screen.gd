@@ -5,7 +5,7 @@ extends CanvasLayer
 ## already recording it - nothing was showing it. This is the missing half:
 ## it takes over the screen, stops the world, and ends the session.
 ##
-## Deliberately terminal. A fatal contact is not something the trainee
+## Deliberately terminal. A fatal outcome is not something the trainee
 ## recovers from mid-run; the LVR rule only means anything if breaking it
 ## ends the exercise. The only way on is out: the run is reported as a fail
 ## and the session closes. Retrying is the LMS's call, not this screen's —
@@ -54,7 +54,7 @@ func _build() -> void:
 	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(centre)
 
-	# One frosted card, same family as the pause menu and the kit check, so a
+	# One frosted card, same family as the pause menu and the opening brief, so a
 	# fatality does not look like it came out of a different product.
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", Tokens.glass_panel(Tokens.RADIUS_XL))

@@ -10,7 +10,7 @@ extends CanvasLayer
 ## Built in code and spawned by main.gd, like PauseMenu and the rest of the
 ## runtime UI - see main.gd for why nothing here is authored into main.tscn.
 ##
-## Debug builds only. This reaches straight into Rescuer/SimState/Casualty
+## Debug builds only. This reaches straight into SimState/Casualty
 ## and skips every gate the real exercise enforces - exactly what a shipped
 ## build must never let a trainee do.
 
@@ -44,12 +44,8 @@ func _ready() -> void:
 
 	_stages = [
 		{
-			"label": "Worker electrocuted (PPE + hook ready)",
-			"run": _warp_to_shock,
-		},
-		{
-			"label": "Casualty dragged clear (treatment pointers next)",
-			"run": _warp_to_dragged,
+			"label": "Primary survey (casualty on the floor, treatment pointers next)",
+			"run": _warp_to_primary_survey,
 		},
 		{
 			"label": "CPR: airway open (breathing check next)",
@@ -126,72 +122,23 @@ func _run_stage(entry: Dictionary) -> void:
 	(entry["run"] as Callable).call()
 
 
-## Skips PPE pickup, the breaker-panel door/sign sequence and the fiddle
-## idle: gives the rescuer full PPE and the hook, reveals the casualty, and
-## starts the shock loop directly.
-##
-## Mirrors what BreakerPanel._on_sign_hung() does to bring the worker into
-## the room (arms CasualtyRig's hit capsule, arms ShockCue's reveal), then
-## calls Casualty.begin_shock() instead of begin_opening() to skip straight
-## past the fiddle-at-the-panel beat into the shock itself.
-func _warp_to_shock() -> void:
+## The state the exercise starts in once the brief is dismissed: casualty laid
+## out on the floor, clock running, primary survey open. Closes the brief if it
+## is still up. Idempotent - laying out and entering the phase both are.
+func _warp_to_primary_survey() -> Casualty:
 	_force_close_blocking_screens()
-
-	if SimState.is_preamble():
-		SimState.begin_exercise()
-
-	# Clicks the real PickupItem on each object, so PPE and the hook go
-	# through the same path the player's own click would: held in the
-	# HandSlot, Rescuer.equip()'d/don_ppe()'d, checklist step completed.
-	# A hand-rolled shortcut here could silently drift from what picking
-	# the things up actually does.
-	_simulate_pickup("Gloves")
-	_simulate_pickup("Hook")
-
 	var casualty := _find_casualty()
 	if casualty == null:
 		push_warning("DevMenu: no Casualty in the scene; cannot warp.")
-		return
-
-	var rig := casualty.get_node_or_null(^"Rig") as CasualtyRig
-	if rig != null:
-		rig.arm()
-
-	var cue := get_parent().get_node_or_null(^"ShockCue") as ShockCue
-	if cue != null:
-		cue.arm()
-
-	casualty.begin_shock()
+		return null
+	casualty.lay_out_for_cpr()
+	if SimState.is_preamble():
+		SimState.begin_exercise()
+	await _wait_frames(3)
 	Events.center_message_requested.emit(
-		"Dev warp: worker electrocuted, PPE and hook ready.", Tokens.WARNING, 2.5
+		"Dev warp: primary survey.", Tokens.WARNING, 2.0
 	)
-
-
-## Lands at the top of the CPR phase with no waiting: PPE and hook taken,
-## contact broken and the casualty in the safe area.
-##
-## The fall and the drag are SKIPPED, not played fast-forward through their
-## clips — waiting out a 3.5 s drag tween on every test run is the whole reason
-## this button exists. The state each skipped step would have left behind is set
-## here instead: SimState.mark_contact_broken() so the contact clock closes and
-## the debrief has a number, and both Assessment steps so the checklist agrees
-## with the scene.
-##
-## The one thing NOT hand-rolled is the body's final pose. drag_to_safety()
-## measures the turn from the rig's own bones to lay the casualty along world X,
-## and the CPR camera anchors are all built against that axis — a hand-placed
-## transform here put him down crossways with the anchors framing empty floor.
-## So the real method still runs; `drag_duration` is just pinned to a single
-## frame for the duration and put back afterwards.
-## The body on the floor, laid out and ready to treat: everything
-## _warp_to_airway_open() does, minus the R and A steps it hands out. This is
-## where the treatment pointers start, so it is the stage to jump to when
-## working on them — the airway-open warp skips straight past that sequence.
-func _warp_to_dragged() -> void:
-	await _warp_to_body_down()
-	Events.center_message_requested.emit(
-		"Dev warp: casualty dragged clear, ready to treat.", Tokens.WARNING, 2.5
-	)
+	return casualty
 
 
 ## Lands where the breathing check is the next thing the trainee does, skipping
@@ -210,12 +157,11 @@ func _warp_to_dragged() -> void:
 ## prerequisite, and leaving it open would mark a warp-created run out of order
 ## on a step the trainee never saw.
 func _warp_to_airway_open() -> void:
-	var casualty := await _warp_to_body_down()
+	var casualty := await _warp_to_primary_survey()
 	if casualty == null:
 		return
 
 	casualty.check_response()
-	Assessment.complete(&"fire_checked")
 	Assessment.complete(&"send_for_help")
 	Assessment.complete(&"call_for_aed")
 	casualty.open_airway()
@@ -240,7 +186,7 @@ func _warp_to_airway_open() -> void:
 ## run leaves it: the post-shock pills — "Start compressions" beside the
 ## signs-of-life gotcha — are the beat this warp is most often used to look at.
 func _warp_to_final_compressions() -> void:
-	var casualty := await _warp_to_body_down()
+	var casualty := await _warp_to_primary_survey()
 	if casualty == null:
 		return
 
@@ -347,81 +293,6 @@ func _wait_frames(count: int) -> void:
 		await get_tree().process_frame
 
 
-## Shared spine of both CPR warps: electrocution, contact broken, fallen pose,
-## drag, empty hands. Returns the casualty, or null if it could not be found.
-func _warp_to_body_down() -> Casualty:
-	_warp_to_shock()
-
-	var casualty := _find_casualty()
-	if casualty == null:
-		return null  # _warp_to_shock already warned
-
-	# What break_contact_with_crook() does, minus the wait. Setting DOWN also
-	# stops begin_shock()'s own pending await from starting the shock loop —
-	# its continuation bails unless the state is still IN_CONTACT.
-	SimState.mark_contact_broken()
-	Assessment.complete(&"contact_broken")
-	_snap_to_collapse_end(casualty)
-	casualty.state = Casualty.State.DOWN
-	if SimState.phase < SimState.Phase.EXTRACTION:
-		SimState.phase = SimState.Phase.EXTRACTION
-
-	# EXTRACTION has two jobs in it and the phase waits for both
-	# (Casualty._try_leave_extraction). A warp stands for "everything up to
-	# here was done properly", so it throws the isolation as well - without it
-	# every warp past this point lands in a run stuck in EXTRACTION with the
-	# CPR spine never entered. Completed before the drag so the drag is the
-	# step that ends the phase, which is the taught order.
-	Assessment.complete(&"supply_isolated")
-
-	var real_duration := casualty.drag_duration
-	casualty.drag_duration = 0.001
-	await casualty.drag_to_safety()
-	if not is_instance_valid(casualty):
-		return null
-	casualty.drag_duration = real_duration
-
-	# The hook did its job at break-contact and both hands are needed for
-	# compressions. _warp_to_shock() picks it up so the checklist step
-	# completes the way a real run's does; putting it back here leaves the
-	# checklist right and the hands empty.
-	_empty_hands()
-	return casualty
-
-
-## Applies the last frame of the fall clip in one frame, instead of playing it
-## and waiting ~2 s.
-##
-## This is not cosmetic. drag_to_safety() measures the turn to lay the body
-## along world X from the rig's own bone positions, and every CPR camera anchor
-## is built against that axis — so the bones have to be in the fallen pose
-## BEFORE the drag runs. Skipping the clip entirely left them in the standing
-## shock pose, and the drag then solved for the wrong rotation and put the
-## casualty down in the wrong place: the bug this fixes.
-##
-## `seek(..., update = true)` applies the pose immediately rather than on the
-## next process tick, and `pause()` stops the clip advancing past it. Matches
-## the real path's end state, where anim_down is empty and the fall's last
-## frame is what stays on screen.
-func _snap_to_collapse_end(casualty: Casualty) -> void:
-	var player := casualty.animation_player
-	if player == null or not player.has_animation(casualty.anim_collapse):
-		push_warning("DevMenu: no '%s' clip; the casualty will not be in the fallen pose."
-			% casualty.anim_collapse)
-		return
-	player.play(casualty.anim_collapse)
-	player.seek(player.get_animation(casualty.anim_collapse).length, true)
-	player.pause()
-
-
-func _empty_hands() -> void:
-	var player := get_tree().get_first_node_in_group(&"player") as Player
-	if player == null or player.hand_slot == null:
-		return
-	if not player.hand_slot.is_empty():
-		player.hand_slot.release()
-
-
 ## Not a stage jump — a view toggle that leaves the exercise's state alone.
 ## Sits in the same list because this menu is already the one place a tester
 ## reaches for, and a second keybind for one debug tool is not worth it.
@@ -433,8 +304,7 @@ func _empty_hands() -> void:
 # =============================================================================
 ## Everything the trainee is shown ON TOP of the room, off in one keystroke -
 ## the objective pill and timer, the interaction prompt and reticle, the body
-## and extraction pointers, the CPR key hints and hands, and the yellow
-## objective arrow. For screenshots, for video, and for looking at the room
+## pointers, the CPR key hints and hands. For screenshots, for video, and for looking at the room
 ## itself without the exercise drawn over it.
 ##
 ## Deliberately NOT a gameplay switch. Nothing here changes what is armed or
@@ -444,7 +314,7 @@ func _empty_hands() -> void:
 ## is just one where the trainee cannot see what they are being asked to do.
 ##
 ## Layer 10 and below is the whole of the overlay HUD. The blocking screens
-## (kit 20, hazard 21, review 22, pause 90, this menu 95, debrief 99, fail 100)
+## (brief 20, pause 90, this menu 95, debrief 99, fail 100)
 ## are above it and stay: hiding those would strand the run behind an invisible
 ## full-rect control that still eats every click.
 const HUD_LAYER_CEILING := 10
@@ -496,9 +366,6 @@ func _apply_hud_curtain() -> void:
 		if canvas == self or canvas.layer > HUD_LAYER_CEILING:
 			continue
 		_hide_for_curtain(canvas)
-	# The yellow arrow is world geometry, not a layer.
-	for node in root.find_children("*", "ObjectiveBeacon", true, false):
-		_hide_for_curtain(node)
 
 
 func _hide_for_curtain(node: Node) -> void:
@@ -524,29 +391,11 @@ func _toggle_free_camera() -> void:
 	cam.toggle()
 
 
-func _simulate_pickup(node_name: String) -> void:
-	var room := get_parent().get_node_or_null(^"ControlRoom")
-	if room == null:
-		push_warning("DevMenu: no ControlRoom in the scene.")
-		return
-	var mesh := room.get_node_or_null(NodePath(node_name))
-	if mesh == null:
-		push_warning("DevMenu: no '%s' in the room to pick up." % node_name)
-		return
-	var interact := mesh.get_node_or_null(^"Interact") as PickupItem
-	if interact == null:
-		push_warning("DevMenu: '%s' has no PickupItem bound." % node_name)
-		return
-	# interact() itself no-ops once the item is already taken, so this is
-	# safe to call on a warp that runs twice.
-	interact.interact(Vector3.ZERO)
-
-
 func _find_casualty() -> Casualty:
 	return get_tree().get_first_node_in_group(&"casualty") as Casualty
 
 
-## KitCheck and CasualtyActions manage their own child screens' visibility
+## CasualtyActions manages its own child screens' visibility
 ## internally and do not listen for Events.close_ui, so closing the UI
 ## bookkeeping alone would leave a stale panel on screen. Each one's own
 ## CanvasLayer.visible is the single switch that overrides all of that at
@@ -554,23 +403,14 @@ func _find_casualty() -> Casualty:
 func _force_close_blocking_screens() -> void:
 	for ui_name in Events.open_uis.keys():
 		Events.close_ui(ui_name)
-	# HazardPanel and ReviewPanel are full-screen overlays that hold the
-	# blocking-UI register themselves, so clearing open_uis above is not enough
-	# on its own - the layer would still be drawn over the warped-into run.
-	# Both answer close(), which puts the register back where they found it.
-	for node_name in [^"HazardPanel", ^"ReviewPanel"]:
-		var panel := get_parent().get_node_or_null(node_name)
-		if panel != null and panel.has_method("close"):
-			panel.call("close")
+	var brief := get_parent().get_node_or_null(^"CprBrief") as CanvasLayer
+	if brief != null:
+		brief.visible = false
 
-	for node_name in [^"KitCheck", ^"CasualtyActions"]:
+	for node_name in [^"CasualtyActions"]:
 		var n := get_parent().get_node_or_null(node_name) as CanvasLayer
 		if n == null:
 			continue
-		# KitCheck rebuilds its own `visible` from the screens underneath it,
-		# so hiding the layer alone leaves the brief armed and it comes back on
-		# the next refresh. Ask it to close them properly first - see
-		# kit_check.gd::force_close_screens().
 		if n.has_method("force_close_screens"):
 			n.force_close_screens()
 		n.visible = false

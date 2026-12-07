@@ -7,8 +7,7 @@ extends Node
 ##   & "C:\Program Files\Godot.exe" --headless --path <project> res://scripts/cpr/cpr_headless_test.tscn
 ##
 ## Instances the real main scene — so CprRig, Player, and the casualty
-## meshes the CPR stations bind to all exist for real, exactly as
-## tools/check_spawn_gate.gd already does — then adds one CprStation the
+## meshes the CPR stations bind to all exist for real, then adds one CprStation the
 ## same way CPR_CONTRACT.md section 9's integration seam describes, and
 ## walks the whole spine by emitting the Events facts a real playthrough
 ## would produce, in order (per CPR_AGENTS.md's Agent E brief). Asserts
@@ -44,7 +43,7 @@ const REQUIRED_METRIC_KEYS := [
 	"pad_errors", "pads_correct", "assisted",
 ]
 
-## The four ids retired from lvr_cpr_procedure.tres (PROJECT_STATUS.md §6.4,
+## The four ids retired from cpr_procedure.tres (PROJECT_STATUS.md §6.4,
 ## docs/OVERNIGHT_PLAN.md §2). Every call that completed one has been deleted
 ## from casualty.gd; this asserts none of them came back, since a returning
 ## call is a silent push_warning no-op that nothing else would catch.
@@ -92,15 +91,6 @@ func _ready() -> void:
 	_ok(station.current_state == CprStation.STATE_PRIMARY_SURVEY,
 		"enter_cpr_phase() -> PRIMARY_SURVEY (arms, does not enter a state)")
 	_ok(station.is_phase_entered(), "enter_cpr_phase() -> phase entered")
-
-	# Client item 4. One observation beat during the primary survey, outcome
-	# always clear. It is the casualty's, not the station's, so it is driven
-	# directly the way the body pointer does.
-	if casualty != null:
-		casualty.check_for_fire()
-	_ok(Assessment.is_complete(&"fire_checked"), "check_for_fire() -> fire_checked complete")
-	_ok(station.current_state == CprStation.STATE_PRIMARY_SURVEY,
-		"check_for_fire() does not move the spine")
 
 	# --- breathing check ------------------------------------------------------
 	# The door into the spine. Taken by the "Check for breathing" body pointer;

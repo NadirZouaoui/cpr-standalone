@@ -17,7 +17,7 @@ extends Interactable
 ## its 10 s time limit from the moment check_response lands, so dawdling over
 ## the card costs exactly what it would cost in the field.
 ##
-## Bound to the Blender object "Radio1" by ToolRack, for the reason given in
+## Bound to the Blender object "Radio1" by RoomProps, for the reason given in
 ## that file: the room is an imported .blend and anything wired in the editor is
 ## lost on reimport.
 
@@ -26,8 +26,7 @@ const STEPS: Array[StringName] = [&"send_for_help", &"call_for_aed"]
 var _called: bool = false
 
 
-## Silent during the kit check, where this same mesh is a naming question -
-## the same rule PickupItem follows for every other object on the bench.
+## Silent while the opening brief is up and the clock is not running.
 func can_interact() -> bool:
 	return enabled and not _called and not SimState.is_preamble()
 
@@ -48,6 +47,6 @@ func _on_interact(_from_position: Vector3) -> void:
 	for step in STEPS:
 		Assessment.complete(step)
 	Events.center_message_requested.emit(
-		"\"Ambulance - unresponsive casualty, electrical incident.\" Help and an AED are on the way.",
+		"\"Ambulance - unresponsive casualty, not breathing.\" Help and an AED are on the way.",
 		Tokens.SUCCESS, 3.5
 	)

@@ -5,8 +5,7 @@ extends Node
 ## Why this exists rather than a `-convcol` suffix in Blender: the importer's
 ## generated collider is baked from the mesh at rest and parented under the
 ## MeshInstance3D. Skinning happens on the GPU, so that shape never moves -
-## by the time the worker has fallen, the collider is still standing at the
-## panel. Adding `-convcol` to a skinned mesh gives you a body-shaped hole in
+## once the body is lying down, the collider is still standing where it began. Adding `-convcol` to a skinned mesh gives you a body-shaped hole in
 ## the air, not a hit target.
 ##
 ## So: one capsule, driven each frame from a bone. Two details make that work.
@@ -19,8 +18,8 @@ extends Node
 ## 2. Skeleton-local units are centimetres (the armature is scaled 0.01), so
 ##    the sampler reads the bone in world space rather than local space.
 ##
-## Bound in code like ToolRack, because the .blend subtree is rebuilt on
-## every reimport and anything wired in the editor would be lost.
+## Bound in code, because the .blend subtree is rebuilt on every reimport and
+## anything wired in the editor would be lost.
 
 ## The imported Skeleton3D.
 @export var skeleton_path: NodePath = ^"../../ControlRoom/Armature/Skeleton3D"
@@ -41,23 +40,6 @@ extends Node
 @export var interactable_id: StringName = &"casualty"
 @export var display_name: String = "Casualty"
 
-## The hit target is top-level, so hiding the rig during the pre-exercise
-## phases does not hide this. Without the gate the trainee could interact
-## with a casualty who is not in the room yet: invisible, but clickable.
-@export var wait_for_exercise_start: bool = true
-
-## Hand the arming to someone else entirely, the way ShockCue does. With
-## this set the capsule stays off layer 2 and no phase is watched, until
-## another node calls arm().
-##
-## The preamble boundary is not late enough any more. The trainee now works
-## at the breaker before the incident, and the capsule sits directly between
-## them and the panel - invisible, on the interaction layer, and swallowing
-## every ray aimed at the middle of the door. The panel was only reachable
-## by aiming past the worker's shoulder.
-##
-## Takes precedence over `wait_for_exercise_start`.
-@export var armed_externally: bool = false
 
 var skeleton: Skeleton3D
 var body: StaticBody3D
@@ -68,9 +50,8 @@ var _casualty: Casualty
 
 
 func _ready() -> void:
-	# Nothing to follow until the capsule exists, and nothing worth following
-	# while the room is empty. Re-enabled in _build_hit_target and, if the
-	# preamble is holding it, in _on_phase_changed.
+	# Nothing to follow until the capsule exists. Re-enabled in
+	# _build_hit_target.
 	set_process(false)
 
 	_casualty = get_parent() as Casualty
@@ -136,64 +117,10 @@ func _build_hit_target() -> void:
 	_casualty.add_child(body)
 	_follow()
 
-	# Someone else owns the arming: stay unclickable and wait to be told.
-	if armed_externally:
-		_set_target_active(false)
-		return
-
-	if wait_for_exercise_start and SimState.is_preamble():
-		_set_target_active(false)
-		Events.phase_changed.connect(_on_phase_changed)
-		return
-
 	set_process(true)
 
 
-## Take the casualty back out of the room, whatever state the arming got
-## into. Safe before or after the deferred capsule build, and safe to call
-## twice.
-##
-## BreakerPanel calls this from its own _ready rather than trusting the
-## exported flag in main.tscn: the scene is edited by hand and by the editor
-## alternately, and a save from a stale editor copy silently dropped that
-## property once already. The consequence - an invisible capsule eating
-## every ray aimed at the middle of the breaker - is far too quiet a failure
-## to leave resting on one line of .tscn.
-func hold() -> void:
-	armed_externally = true
-	if Events.phase_changed.is_connected(_on_phase_changed):
-		Events.phase_changed.disconnect(_on_phase_changed)
-	_set_target_active(false)
-	set_process(false)
-
-
-## Put the casualty in the room: clickable, and following the animation.
-## Safe to call before the deferred capsule build has run - _build_hit_target
-## checks the flag itself.
-func arm() -> void:
-	armed_externally = false
-	if body == null:
-		return
-	_set_target_active(true)
-	set_process(true)
-
-
-## Layer 2 is what InteractionRay looks at; layer 0 is on nobody's mask.
-func _set_target_active(value: bool) -> void:
-	if body != null:
-		body.collision_layer = 2 if value else 0
-
-
-func _on_phase_changed(_previous: int, _current: int) -> void:
-	if SimState.is_preamble():
-		return
-	Events.phase_changed.disconnect(_on_phase_changed)
-	_set_target_active(true)
-	set_process(true)
-
-
-## World position of the driven bone. The rescue sequence aims the hook at
-## this rather than at wherever the interaction ray happened to land.
+## World position of the driven bone.
 func bone_position() -> Vector3:
 	if skeleton == null or _bone < 0:
 		return Vector3.ZERO
@@ -201,9 +128,10 @@ func bone_position() -> Vector3:
 
 
 ## World position of any bone, matched by name suffix the same way the
-## driven bone is. The extraction uses this to measure which way the body is
-## lying before it decides how far to turn him, so the alignment reads the
-## pose that is actually on screen rather than one assumed from the clip.
+## driven bone is. Casualty.lay_out_for_cpr() uses this to measure which way
+## the body is lying before it decides how far to turn it, so the alignment
+## reads the pose that is actually on screen rather than one assumed from the
+## clip.
 ##
 ## Returns ZERO when the bone does not resolve; callers are expected to
 ## treat that as "cannot measure" rather than as the world origin.

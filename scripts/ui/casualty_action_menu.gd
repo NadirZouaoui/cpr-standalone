@@ -48,11 +48,6 @@ const CasualtyPointersScript := preload("res://scripts/ui/casualty_pointers.gd")
 ## readable statement of the procedure.
 const CALLOUTS := [
 	{
-		"id": &"fire_checked", "anchor": &"belly",
-		"label": "Check the casualty is not on fire", "available": &"fire",
-		"method": &"check_for_fire",
-	},
-	{
 		"id": &"check_response", "anchor": &"mouth",
 		"label": "Check for a response", "available": &"response",
 		"method": &"check_response",
@@ -189,6 +184,21 @@ var suppressed: bool = false
 ## card is answered, and the outstanding pills return on the next refresh.
 var choice_hold: bool = false
 
+## Set once the trainee has answered "call for help" and until the call is
+## actually placed on the radio. Choosing the answer is not making the call, and
+## a trainee who still has body pills in front of them keeps treating instead of
+## walking to the radio - so every pill comes down, the camera is handed back,
+## and the help guide points at the bench. Cleared by `send_for_help` completing.
+var call_hold: bool = false
+
+## Raised by main.gd when the "call for help" answer is taken.
+##
+## Deliberately does NOT stand the trainee up or hand the camera back: standing
+## is theirs to do ([C]), the same as when they go to fetch the AED.
+func begin_call_hold() -> void:
+	call_hold = true
+	_refresh_pointers()
+
 ## main.gd raises and lowers the hold around its choice card; the explicit
 ## refresh is what makes the pills respond the same frame.
 func set_choice_hold(on: bool) -> void:
@@ -236,29 +246,11 @@ func _ready() -> void:
 	visibility_changed.connect(func(): if not visible: _stand_down())
 
 
-## Every completed step refreshes the pills; one of them also closes a step.
+## Every completed step refreshes the pills.
 func _on_step_completed(step_id: StringName) -> void:
 	if step_id == &"send_for_help":
-		_retire_fire_check()
+		call_hold = false
 	_refresh_pointers()
-
-
-## The fire check's last moment, passed.
-##
-## Playtest: "just remove the check on fire pill and mark as not done." Failing
-## it is what "not done" means here - the step stays in the debrief, named and
-## scored as a miss, rather than sitting open to the end of the run where it
-## reads as something still to come. Assessment.fail() is documented for exactly
-## this: the moment it is certain the trainee has gone past a step.
-##
-## `is_resolved`, so a trainee who DID check for fire, and one who was already
-## marked down for skipping it, are both left alone.
-func _retire_fire_check() -> void:
-	if Assessment.is_resolved(&"fire_checked"):
-		return
-	Assessment.fail(&"fire_checked",
-		"The casualty was never checked for fire or residual arc contact."
-		+ " That look comes first, before anything else is done to them.")
 
 
 ## CprStation calls this from begin_breathing_check(), to retire the modal card
@@ -312,7 +304,51 @@ func has_visible_pointer() -> bool:
 
 # --- open / close ------------------------------------------------------------
 
+## Opens the treatment view with the camera already on the anchor - a cut, not a
+## flight. For the opening shot only; everywhere else the trainee kneels by
+## interacting, and that glide is wanted.
+func open_instant(casualty: Casualty) -> void:
+	_casualty = casualty
+	_sequence_active = true
+	_refresh_pointers()
+	if _holds_camera:
+		_reassert_camera_hold()
+	else:
+		_take_camera(true)
+	_watch_camera()
+
+
+## Takes the CPR camera onto the head anchor WITHOUT offering any pills - for the
+## opening shot, so the view behind the brief is already the anchored one.
+## The brief's Begin button then calls open_instant(), which finds the camera
+## already held and only adds the pills.
+func preview_camera(casualty: Casualty) -> void:
+	_casualty = casualty
+	_take_camera(true)
+	# The ray was inactive only because the brief had the player frozen; what
+	# matters on the way back out is that it is live again.
+	_ray_was_active = true
+	_watch_camera()
+
+
+## The brief closing unfreezes the player (it is the last blocking screen), but
+## the camera is still held by the CPR rig. Freeze again and keep the pointer
+## captured, exactly as taking the camera does.
+func _reassert_camera_hold() -> void:
+	var player := _player()
+	if player != null:
+		player.is_frozen = true
+		if player.interaction_ray != null:
+			player.interaction_ray.active = false
+			player.interaction_ray.clear()
+	if not Events.is_ui_blocking():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
 func _on_requested(casualty: Casualty) -> void:
+	# The call has to be made before anything else is offered.
+	if call_hold:
+		return
 	_casualty = casualty
 	_sequence_active = true
 	_refresh_pointers()
@@ -352,7 +388,9 @@ func _stand_down() -> void:
 ## Interacting with the casualty again kneels back down and re-offers whatever
 ## is still outstanding.
 func _unhandled_input(event: InputEvent) -> void:
-	if not _holds_camera:
+	# The camera is held behind the opening brief and behind the pause menu too;
+	# [C] must not stand the trainee up while either is on screen.
+	if not _holds_camera or Events.is_ui_blocking():
 		return
 	if not event.is_action_pressed(&"crouch"):
 		return
@@ -380,7 +418,7 @@ func _restore_ray() -> void:
 ##
 ## Silently does nothing if the station has not built yet; the pointers are
 ## still usable from wherever the trainee is standing.
-func _take_camera() -> void:
+func _take_camera(instant: bool = false) -> void:
 	if _holds_camera:
 		return
 	var rig := _camera_rig()
@@ -399,7 +437,7 @@ func _take_camera() -> void:
 	# whatever the last state set. This one is the primary survey, which is the
 	# wide case: say so rather than inherit.
 	rig.look_yaw_limit_deg = CprCameraRig.DEFAULT_LOOK_YAW_LIMIT
-	rig.move_to(anchor)
+	rig.move_to(anchor, 0.0 if instant else -1.0)
 
 
 func _hand_back_camera() -> void:
@@ -507,6 +545,9 @@ func _cpr_state() -> int:
 func _refresh_pointers() -> void:
 	if _pointers == null:
 		return
+	if call_hold:
+		_pointers.clear()
+		return
 
 	# The body is on its side for the airway inspection. Nothing offered on this
 	# layer is a thing you do to a rolled casualty, and the beat is scripted and
@@ -553,7 +594,7 @@ func _refresh_pointers() -> void:
 		if _is_available(callout.get("available", &"")):
 			live.append(callout)
 	# A spine beat can be live while the primary-survey sequence still has work
-	# outstanding — EXPOSE_CHEST arrives with the fire check possibly unanswered
+	# outstanding — EXPOSE_CHEST arrives with the airway track possibly unanswered
 	# — so the two sets are merged rather than chosen between.
 	for callout in _spine_callouts():
 		if not live.has(callout):
@@ -600,22 +641,6 @@ func _is_available(rule: StringName) -> bool:
 		return false
 	var state := _cpr_state()
 	match rule:
-		&"fire":
-			# Client item 4, and the first thing in the primary survey: the
-			# procedure resource puts `fire_checked` between `supply_isolated`
-			# and `check_response`.
-			#
-			# It also has a LAST moment, and that is the second half of the
-			# rule. Playtest: "i delayed checking not on fire and now can't
-			# access the pill because of the anchor - at that point (after
-			# calling help) just remove the check on fire pill and mark as not
-			# done." Checking for fire is the very first look at the casualty;
-			# a trainee who has already gone through the response check and the
-			# call for help is past it, and the pill hanging on from there is
-			# an out-of-order instruction sharing the frame with the pills that
-			# are in order. _retire_fire_check() records the miss.
-			return not Assessment.is_resolved(&"fire_checked") \
-				and not Assessment.is_resolved(&"send_for_help")
 		&"response":
 			return not Assessment.is_complete(&"check_response")
 		&"airway":
